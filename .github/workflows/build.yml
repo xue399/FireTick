@@ -1,0 +1,51 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: 轻量版（框架依赖）
+        run: >
+          dotnet publish FireTick/FireTick.csproj
+          -c Release -r win-x64 --self-contained false
+          -p:DebugType=none -p:DebugSymbols=false
+          -o dist/light
+
+      - name: 便携版（自包含单文件）
+        run: >
+          dotnet publish FireTick/FireTick.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PortableBuild=true
+          -p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false
+          -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none -p:DebugSymbols=false
+          -o dist/portable
+
+      - name: 产物信息
+        run: Get-ChildItem -Recurse dist | Select-Object FullName, Length
+
+      - name: 上传便携版
+        uses: actions/upload-artifact@v4
+        with:
+          name: FireTick-portable-win-x64
+          path: dist/portable/FireTick.exe
+          if-no-files-found: error
+
+      - name: 上传轻量版
+        uses: actions/upload-artifact@v4
+        with:
+          name: FireTick-light-win-x64
+          path: dist/light/
+          if-no-files-found: error

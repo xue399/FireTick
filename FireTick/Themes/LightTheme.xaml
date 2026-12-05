@@ -1,0 +1,30 @@
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- 日间 · 暖纸感 -->
+    <SolidColorBrush x:Key="BgBrush" Color="#F5F4EF" />
+    <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="SurfaceAltBrush" Color="#FAF9F5" />
+    <SolidColorBrush x:Key="HoverBrush" Color="#EFECE3" />
+    <SolidColorBrush x:Key="InkBrush" Color="#1F1E1D" />
+    <SolidColorBrush x:Key="InkSoftBrush" Color="#6B6A66" />
+    <SolidColorBrush x:Key="InkFaintBrush" Color="#9A9890" />
+    <SolidColorBrush x:Key="LineBrush" Color="#E7E3D9" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#D97757" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#C2603F" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#F7E8E1" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#A8432C" />
+    <SolidColorBrush x:Key="CloseHoverBrush" Color="#EFDCD4" />
+    <SolidColorBrush x:Key="IconHoverBrush" Color="#E8E2D5" />
+    <SolidColorBrush x:Key="ChipBorderBrush" Color="#EFD3C7" />
+    <SolidColorBrush x:Key="ToastBgBrush" Color="#1F1E1D" />
+    <SolidColorBrush x:Key="ToastFgBrush" Color="#F5F4EF" />
+    <SolidColorBrush x:Key="ToastAccentBrush" Color="#F0B49B" />
+    <SolidColorBrush x:Key="ScrollThumbBrush" Color="#CDC9BE" />
+    <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#B5B0A3" />
+    <SolidColorBrush x:Key="CheckGlyphBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ShadowBrush" Color="#1F1E1D" />
+    <SolidColorBrush x:Key="RingBrush" Color="#D8D4C7" />
+    <SolidColorBrush x:Key="LaserBrush" Color="#E07A50" />
+
+</ResourceDictionary>
