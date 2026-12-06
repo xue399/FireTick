@@ -139,8 +139,6 @@ import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 class MainActivity : FlutterActivity() {{
     override fun onCreate(savedInstanceState: Bundle?) {{
@@ -165,51 +163,19 @@ class MainActivity : FlutterActivity() {{
             }}
     }}
 
-    /// 只读前 [limit] 个字符：ANR/原生崩溃的 trace 可能很大，整份读会拖主线程。
-    private fun readLimited(stream: java.io.InputStream, limit: Int): String {{
-        return try {{
-            val reader = BufferedReader(InputStreamReader(stream))
-            val buffer = CharArray(8192)
-            val builder = StringBuilder()
-            while (builder.length < limit) {{
-                val read = reader.read(buffer)
-                if (read <= 0) {{
-                    break
-                }}
-                builder.append(buffer, 0, minOf(read, limit - builder.length))
-            }}
-            builder.toString()
-        }} catch (error: Throwable) {{
-            ""
-        }}
-    }}
-
+    /// 只返回元信息，不读 traceInputStream：个别 OEM 上读 trace 会让进程原生崩溃。
     private fun readExitReasons(): List<Map<String, Any?>> {{
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {{
             return emptyList()
         }}
         return try {{
             val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val crashReasons = setOf(2, 3, 4, 5, 6, 7, 9, 13)
             manager.getHistoricalProcessExitReasons(packageName, 0, 6).map {{ info ->
-                // 只给崩溃类记录读 trace：正常退出也读会白等主线程
-                val trace = if (crashReasons.contains(info.reason)) {{
-                    try {{
-                        info.traceInputStream?.use {{ stream ->
-                            readLimited(stream, 120_000)
-                        }} ?: ""
-                    }} catch (error: Throwable) {{
-                        ""
-                    }}
-                }} else {{
-                    ""
-                }}
                 mapOf(
                     "timestamp" to info.timestamp,
                     "reason" to info.reason,
                     "description" to info.description,
-                    "importance" to info.importance,
-                    "trace" to trace
+                    "importance" to info.importance
                 )
             }}
         }} catch (error: Throwable) {{
@@ -462,12 +428,67 @@ def patch_gradle(android_dir: pathlib.Path) -> None:
 
     if kts.exists():
         patch_kts(kts)
+        patch_r8(android_dir)
         return
     if groovy.exists():
         patch_groovy(groovy)
+        patch_r8(android_dir)
         return
 
     fail('既没有 app/build.gradle.kts 也没有 app/build.gradle')
+
+
+#: flutter_local_notifications 用 Gson 的 TypeToken 反射泛型；R8 裁掉 Signature
+#: 后，ScheduledNotificationBootReceiver 重排通知会抛 "Missing type parameter"。
+PROGUARD_RULES = """
+# flutter_local_notifications / Gson：保留泛型签名与反射用到的类
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-dontwarn com.google.gson.**
+"""
+
+
+def patch_r8(android_dir: pathlib.Path) -> None:
+    """补 ProGuard keep 规则，并在 release 里关掉 R8/资源压缩。
+
+    这个崩溃的根因就是 R8：Gson 的 `TypeToken<ArrayList<NotificationDetails>>`
+    需要泛型签名，被裁掉后 boot receiver 一重排通知就崩。
+    """
+    app = android_dir / 'app'
+    rules = app / 'proguard-rules.pro'
+    existing = rules.read_text(encoding='utf-8') if rules.exists() else ''
+    if 'flutter_local_notifications' not in existing:
+        rules.write_text(existing + PROGUARD_RULES, encoding='utf-8')
+        print('[android_patch] 已补 ProGuard keep 规则（Gson 泛型）')
+
+    for name in ('build.gradle.kts', 'build.gradle'):
+        path = app / name
+        if not path.exists():
+            continue
+        text = path.read_text(encoding='utf-8')
+        if name.endswith('.kts'):
+            if 'isMinifyEnabled' not in text:
+                text = re.sub(
+                    r'(buildTypes\s*\{[\s\S]*?release\s*\{)',
+                    r'\1\n            isMinifyEnabled = false\n            isShrinkResources = false'
+                    r'\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                    text,
+                    count=1,
+                )
+        else:
+            if 'minifyEnabled' not in text:
+                text = re.sub(
+                    r'(buildTypes\s*\{[\s\S]*?release\s*\{)',
+                    r'\1\n            minifyEnabled false\n            shrinkResources false'
+                    r"\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
+                    text,
+                    count=1,
+                )
+        path.write_text(text, encoding='utf-8')
+    print('[android_patch] release 已关闭 R8/资源压缩（避免 Gson 泛型被裁）')
 
 
 def patch_manifest(android_dir: pathlib.Path) -> None:

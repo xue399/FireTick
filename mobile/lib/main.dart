@@ -98,6 +98,7 @@ class _FireTickAppState extends State<FireTickApp>
     bool seen = false;
     ThemeMode mode = ThemeMode.system;
     int lastExitSeen = 0;
+    unawaited(ExitDiagnostics.note('state-start'));
     try {
       final Map<String, dynamic> state = await _store.loadState();
       seen = state['LaunchSeen'] == true;
@@ -120,6 +121,7 @@ class _FireTickAppState extends State<FireTickApp>
     } catch (_) {
       seen = true;
     }
+    unawaited(ExitDiagnostics.note('state-done'));
 
     if (!mounted) {
       return;
@@ -127,7 +129,9 @@ class _FireTickAppState extends State<FireTickApp>
 
     // 先查"上次异常退出"的证据：有就停在报告页，不先建任务列表。
     // 否则任务列表一崩，报告页根本没机会出现。
+    unawaited(ExitDiagnostics.note('report-start'));
     final String? report = await _collectCrashReport(lastExitSeen);
+    unawaited(ExitDiagnostics.note('report-done'));
     if (!mounted) {
       return;
     }
@@ -170,7 +174,9 @@ class _FireTickAppState extends State<FireTickApp>
     final List<String> blocks = <String>[];
 
     try {
+      unawaited(ExitDiagnostics.note('exit-start'));
       final List<Map<String, dynamic>> reasons = await ExitDiagnostics.exitReasons();
+      unawaited(ExitDiagnostics.note('exit-done'));
       int newest = lastSeen;
       for (final Map<String, dynamic> item in reasons) {
         final int stamp = (item['timestamp'] as num?)?.toInt() ?? 0;
