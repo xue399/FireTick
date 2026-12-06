@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import '../models/repeat.dart';
 import '../models/subtask.dart';
 import '../models/task.dart';
+import '../services/crash_log.dart';
+import '../services/exit_diagnostics.dart';
 import '../services/haptics.dart';
 import '../services/notifications.dart';
 import '../services/quick_add.dart';
@@ -1067,6 +1069,12 @@ class _HomePageState extends State<HomePage>
             trailing: Text('系统设置', style: FtType.caption(t.inkFaint)),
             onTap: () => Navigator.pop(sheetContext, 'exact'),
           ),
+          FtListRow(
+            leading: Icon(Icons.bug_report_outlined, size: 20, color: t.inkSoft),
+            child: Text('崩溃诊断', style: FtType.body(t.ink)),
+            trailing: Text('上次退出 / 启动阶段', style: FtType.caption(t.inkFaint)),
+            onTap: () => Navigator.pop(sheetContext, 'diagnostics'),
+          ),
         ],
       ),
     );
@@ -1084,7 +1092,94 @@ class _HomePageState extends State<HomePage>
         await _askNotificationPermission();
       case 'exact':
         await _configureExactAlarms();
+      case 'diagnostics':
+        await _showDiagnostics();
     }
+  }
+
+  /// 按需查看崩溃记录：启动阶段完全不读，避免个别机型读 ApplicationExitInfo 时退出。
+  Future<void> _showDiagnostics() async {
+    final List<String> blocks = <String>[];
+
+    try {
+      final List<Map<String, dynamic>> reasons = await ExitDiagnostics.exitReasons();
+      for (final Map<String, dynamic> item in reasons) {
+        final Object? reason = item['reason'];
+        final bool crashy = reason == 2 ||
+            reason == 3 ||
+            reason == 4 ||
+            reason == 5 ||
+            reason == 6 ||
+            reason == 7 ||
+            reason == 9 ||
+            reason == 13;
+        if (!crashy) {
+          continue;
+        }
+        final int? stamp = (item['timestamp'] as num?)?.toInt();
+        final String when = stamp == null
+            ? '未知时间'
+            : DateTime.fromMillisecondsSinceEpoch(stamp).toString();
+        final String desc = item['description']?.toString() ?? '';
+        final String descLine = desc.isEmpty ? '' : '\n描述：$desc';
+        blocks.add(
+          '时间：$when\n原因：${ExitDiagnostics.reasonName(reason)}（$reason）$descLine',
+        );
+      }
+    } catch (_) {}
+
+    try {
+      final String? javaText = await ExitDiagnostics.javaCrash();
+      if (javaText != null) {
+        blocks.add('--- Java 异常 ---\n$javaText');
+      }
+    } catch (_) {}
+
+    try {
+      final String? startup = await ExitDiagnostics.startupLog();
+      if (startup != null) {
+        blocks.add('--- 启动阶段 ---\n$startup');
+      }
+    } catch (_) {}
+
+    try {
+      final String? dartText = await CrashLog.read();
+      if (dartText != null) {
+        blocks.add('--- Dart 异常 ---\n$dartText');
+        await CrashLog.clear();
+      }
+    } catch (_) {}
+
+    if (!mounted) {
+      return;
+    }
+    final String text = blocks.isEmpty ? '没有发现崩溃记录。' : blocks.join('\n\n');
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('崩溃诊断'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 340,
+          child: SingleChildScrollView(
+            child: SelectableText(text, style: const TextStyle(fontSize: 12)),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              Navigator.pop(dialogContext);
+            },
+            child: const Text('复制'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 去系统设置里打开"精确闹钟"（Android 12+）：点了才离开 App，不偷袭。
