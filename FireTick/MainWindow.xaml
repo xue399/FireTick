@@ -1,0 +1,575 @@
+<Window x:Class="FireTick.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="clr-namespace:FireTick.Models;assembly=FireTick.Core"
+        xmlns:ui="clr-namespace:FireTick.UI"
+        xmlns:controls="clr-namespace:FireTick.Controls"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="FireTick · 任务清单"
+        Width="980" Height="760" MinWidth="760" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" ResizeMode="CanResize"
+        Background="{DynamicResource BgBrush}"
+        FontFamily="{StaticResource SansFont}"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6"
+                            GlassFrameThickness="0" CornerRadius="0"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ============ 标题栏 ============ -->
+        <Grid x:Name="TitleBar" Grid.Row="0" Background="{DynamicResource BgBrush}"
+              MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource LineBrush}" />
+            <Grid Margin="16,0,0,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="18" Height="18" CornerRadius="5" Background="{DynamicResource AccentBrush}">
+                        <Canvas>
+                            <Path Canvas.Left="4.4" Canvas.Top="5.6" Data="M 0,3.2 L 3.2,6.3 L 8.8,0"
+                                  Stroke="#FFFFFF" StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Canvas>
+                    </Border>
+                    <TextBlock Text="FireTick" Margin="9,0,0,0" FontSize="12.5"
+                               Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="任务清单" Margin="8,0,0,0" FontSize="12"
+                               Foreground="{DynamicResource InkFaintBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="ThemeButton" Style="{StaticResource TitleBarButton}" AutomationProperties.AutomationId="ThemeButton"
+                            Content="☾" FontFamily="Segoe UI Symbol" FontSize="14"
+                            ToolTip="切换到夜间模式" Click="Theme_Click" Margin="0,0,4,0" />
+                    <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}"
+                            Content="&#xE921;" ToolTip="最小化" Click="Minimize_Click" />
+                    <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButton}"
+                            Content="&#xE922;" ToolTip="最大化" Click="Maximize_Click" />
+                    <Button Style="{StaticResource CloseButton}" Content="&#xE8BB;"
+                            ToolTip="关闭" Click="Close_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- ============ 内容 ============ -->
+        <Grid Grid.Row="1" x:Name="Stage">
+    <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <Grid x:Name="TaskPane" Grid.Column="0" Margin="44,34,20,20" MaxWidth="720" HorizontalAlignment="Stretch">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- 页头 -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Bottom" x:Name="HeaderBlock">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="5" Height="5" Fill="{DynamicResource AccentBrush}"
+                                 VerticalAlignment="Center" Margin="0,1,7,0" />
+                        <ui:CarveText x:Name="DateText" FontFamily="{StaticResource SerifFont}"
+                                      FontSize="{DynamicResource DateSize}" Foreground="{DynamicResource InkSoftBrush}"
+                                      LaserBrush="{DynamicResource LaserBrush}" />
+                    </StackPanel>
+                    <ui:CarveText x:Name="Headline" Text="今天要做什么？" FontFamily="{StaticResource SerifFont}"
+                                  FontSize="{DynamicResource HeadlineSize}" Foreground="{DynamicResource InkBrush}"
+                                  LaserBrush="{DynamicResource LaserBrush}" Margin="0,6,0,0" />
+                </StackPanel>
+
+                <StackPanel x:Name="ProgressBlock" Grid.Column="1" VerticalAlignment="Bottom" Margin="24,0,0,2"
+                            HorizontalAlignment="Right"
+                            Visibility="{Binding HasTasks, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding ProgressText}" FontFamily="{StaticResource SerifFont}"
+                               FontSize="23" Foreground="{DynamicResource InkBrush}"
+                               HorizontalAlignment="Right" />
+                    <TextBlock Text="已完成" FontSize="10.5" Foreground="{DynamicResource InkFaintBrush}"
+                               HorizontalAlignment="Right" Margin="0,1,0,9" />
+                    <Grid Width="150" Height="4" HorizontalAlignment="Right">
+                        <Border Background="{DynamicResource LineBrush}" CornerRadius="2" />
+                        <Border x:Name="ProgressFill" Background="{DynamicResource AccentBrush}" CornerRadius="2"
+                                HorizontalAlignment="Left" Width="0" />
+                    </Grid>
+                </StackPanel>
+            </Grid>
+
+            <!-- 快速添加 -->
+            <Grid Grid.Row="1" Margin="0,26,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+            <Border x:Name="AddBoxBorder" Grid.Column="0"
+                    Background="{DynamicResource SurfaceBrush}" CornerRadius="14"
+                    BorderThickness="1" BorderBrush="{DynamicResource LineBrush}" Padding="14,10">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="2" Direction="270"
+                                      Opacity="0.09" Color="#000000" />
+                </Border.Effect>
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                <Setter Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="16" ShadowDepth="0"
+                                                          Opacity="0.22" Color="#D97757" />
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="+" FontSize="19" Foreground="{DynamicResource InkFaintBrush}"
+                               VerticalAlignment="Center" Margin="4,0,10,2" />
+
+                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <TextBox x:Name="AddBox" Style="{StaticResource BareTextBox}" AutomationProperties.AutomationId="AddBox"
+                                 KeyDown="AddBox_KeyDown" />
+                        <TextBlock x:Name="AddPlaceholder" Text="添加一项任务，回车确认…" FontSize="15"
+                                   Foreground="{DynamicResource InkFaintBrush}"
+                                   VerticalAlignment="Center" IsHitTestVisible="False" />
+                    </Grid>
+
+                    <ToggleButton x:Name="AddPriority" Grid.Column="2" Style="{StaticResource PriorityChip}"
+                                  Margin="8,0,8,0" VerticalAlignment="Center" ToolTip="标记为重要" />
+
+                    <Button x:Name="DueChip" AutomationProperties.AutomationId="DueChip" Grid.Column="3"
+                            Style="{StaticResource DueChipIdle}"
+                            Margin="0,0,8,0" VerticalAlignment="Center"
+                            ToolTip="设置定时" Click="DueChip_Click">
+                        <TextBlock x:Name="DueChipText" Text="定时" FontSize="12"
+                                   Foreground="{DynamicResource AccentBrush}" />
+                    </Button>
+
+                    <Button x:Name="AddButton" AutomationProperties.AutomationId="AddButton" Grid.Column="4" Style="{StaticResource SendButton}"
+                            VerticalAlignment="Center" Click="Add_Click" ToolTip="添加（Enter）" />
+                </Grid>
+            </Border>
+
+                <!-- 闹钟：挂在输入框外面右侧 -->
+                <Button x:Name="ClockButton" AutomationProperties.AutomationId="ClockButton" AutomationProperties.Name="计时器"
+                        Grid.Column="1" Style="{StaticResource ClockBadgeButton}" Width="28" Height="28"
+                        AllowDrop="True" DragOver="Timer_DragOver" Drop="Timer_Drop"
+                        Margin="14,0,0,0" VerticalAlignment="Center"
+                        Click="Clock_Click" ToolTip="计时器">
+                    <Grid Width="15" Height="15">
+                        <Ellipse Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.2" />
+                        <Path Data="M 7.5,3.6 L 7.5,7.8 L 10.2,9.4"
+                              Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round" />
+                    </Grid>
+                </Button>
+            </Grid>
+
+            <!-- 筛选 -->
+            <Grid Grid.Row="2" Margin="0,22,0,6">
+                <Grid x:Name="TabHost" HorizontalAlignment="Left" SizeChanged="TabHost_SizeChanged">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <RadioButton x:Name="TabAll" AutomationProperties.AutomationId="TabAll" AutomationProperties.Name="全部" Style="{StaticResource FilterTab}"
+                                 GroupName="Filter" IsChecked="True" Tag="All" Checked="Filter_Checked">
+                        <ui:CarveText Text="全部" FontFamily="{StaticResource SansFont}" FontSize="14"
+                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      LaserBrush="{DynamicResource LaserBrush}" />
+                    </RadioButton>
+                    <RadioButton x:Name="TabActive" AutomationProperties.AutomationId="TabActive" AutomationProperties.Name="进行中" Style="{StaticResource FilterTab}"
+                                 GroupName="Filter" Tag="Active" Checked="Filter_Checked">
+                        <ui:CarveText Text="进行中" FontFamily="{StaticResource SansFont}" FontSize="14"
+                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      LaserBrush="{DynamicResource LaserBrush}" />
+                    </RadioButton>
+                    <RadioButton x:Name="TabDone" AutomationProperties.AutomationId="TabDone" AutomationProperties.Name="已完成" Style="{StaticResource FilterTab}"
+                                 GroupName="Filter" Tag="Done" Checked="Filter_Checked">
+                        <ui:CarveText Text="已完成" FontFamily="{StaticResource SansFont}" FontSize="14"
+                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                      LaserBrush="{DynamicResource LaserBrush}" />
+                    </RadioButton>
+                </StackPanel>
+                <Border x:Name="TabIndicator" Height="2" CornerRadius="1"
+                        Background="{DynamicResource AccentBrush}"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                        Width="0" IsHitTestVisible="False">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="TabIndicatorSlide" X="0" />
+                    </Border.RenderTransform>
+                </Border>
+                </Grid>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="FilterHint" FontSize="11.5" Foreground="{DynamicResource InkFaintBrush}"
+                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="13" Padding="9,2" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="11"
+                                       Foreground="{DynamicResource InkFaintBrush}" VerticalAlignment="Center"
+                                       Margin="0,0,6,0" />
+                            <TextBox x:Name="SearchBox" Style="{StaticResource BareTextBox}" Width="118" FontSize="12.5"
+                                     AutomationProperties.AutomationId="SearchBox"
+                                     AutomationProperties.Name="搜索任务"
+                                     ToolTip="搜索标题或备注（Ctrl + K）"
+                                     TextChanged="SearchBox_TextChanged" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- 任务列表 -->
+            <Grid Grid.Row="3" x:Name="ListHost">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="ListSlide" Y="0" />
+                </Grid.RenderTransform>
+                <ListBox x:Name="TaskList" AutomationProperties.AutomationId="TaskList" Background="Transparent" BorderThickness="0"
+                         AllowDrop="True" DragOver="TaskList_DragOver" Drop="TaskList_Drop" DragLeave="TaskList_DragLeave"
+                         PreviewMouseLeftButtonDown="TaskList_PreviewMouseDown"
+                         PreviewMouseMove="TaskList_PreviewMouseMove"
+                         ItemsSource="{Binding View}"
+                         ItemContainerStyle="{StaticResource TaskRow}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         VirtualizingPanel.IsVirtualizing="False"
+                         SelectionMode="Single" Margin="0,0,-6,0">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="{x:Type models:TodoTask}">
+                            <Grid Height="50" Background="Transparent" RenderTransformOrigin="0.5,0.5"
+                                  MouseLeftButtonDown="TaskRow_MouseLeftButtonDown"
+                                  MouseMove="TaskRow_MouseMove"
+                                  MouseLeave="TaskRow_MouseLeave">
+
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <CheckBox Grid.Column="0" Style="{StaticResource CircleCheck}"
+                                          IsChecked="{Binding Done, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                          VerticalAlignment="Center" Margin="2,0,14,0"
+                                          Checked="TaskCheck_Changed" Unchecked="TaskCheck_Changed" />
+
+                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                    <ui:CarveText x:Name="TitleText" Text="{Binding Title}"
+                                                  FontSize="{DynamicResource TaskTitleSize}" FontFamily="{StaticResource SansFont}"
+                                                  Foreground="{DynamicResource InkBrush}"
+                                                  LaserBrush="{DynamicResource LaserBrush}"
+                                                  VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <Border x:Name="EditShell" Visibility="Collapsed"
+                                            Background="{DynamicResource SurfaceBrush}"
+                                            BorderBrush="{DynamicResource AccentBrush}"
+                                            BorderThickness="1" CornerRadius="8"
+                                            Padding="9,3" Margin="0,1,6,1" VerticalAlignment="Center">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="14" ShadowDepth="0"
+                                                              Opacity="0.22" Color="#D97757" />
+                                        </Border.Effect>
+                                        <TextBox x:Name="EditBox" Style="{StaticResource BareTextBox}"
+                                                 Text="{Binding EditTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                 MinWidth="220"
+                                                 KeyDown="TaskEdit_KeyDown"
+                                                 LostFocus="TaskEdit_LostFocus"
+                                                 IsVisibleChanged="TaskEdit_IsVisibleChanged" />
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock x:Name="DueText" Grid.Column="2" Margin="0,0,10,0"
+                                           FontSize="11.5" VerticalAlignment="Center" Cursor="Hand"
+                                           Foreground="{DynamicResource InkFaintBrush}"
+                                           Text="{Binding DueDisplay}"
+                                           ToolTip="点击修改定时"
+                                           MouseLeftButtonDown="TaskDueText_Click">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DueDisplay}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsOverdue}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="&#xE787;" ToolTip="设置定时" Click="TaskDue_Click">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource RowIconButton}">
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasDue}" Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                                 Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+
+                                    <Button ToolTip="标记为重要" Click="TaskImportant_Click">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource RowIconButton}">
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Setter Property="Content" Value="&#xE734;" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Important}" Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter Property="Content" Value="&#xE735;" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                                 Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+
+                                    <Button Content="&#xE711;" ToolTip="删除" Click="TaskDelete_Click">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource RowIconButton}">
+                                                <Setter Property="Opacity" Value="0" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                                                 Value="True">
+                                                        <Setter Property="Opacity" Value="1" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Done}" Value="True">
+                                    <Setter TargetName="TitleText" Property="Foreground"
+                                            Value="{DynamicResource InkFaintBrush}" />
+                                    <Setter TargetName="TitleText" Property="Struck" Value="True" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsEditing}" Value="True">
+                                    <Setter TargetName="TitleText" Property="Visibility" Value="Collapsed" />
+                                    <Setter TargetName="EditShell" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- 删除按钮悬停显形 -->
+                <Border x:Name="DropLine" Height="2" CornerRadius="1" Visibility="Collapsed"
+                        IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Background="{DynamicResource AccentBrush}" Panel.ZIndex="5" />
+
+                <Grid x:Name="EmptyState" Margin="0,10,0,0" IsHitTestVisible="False">
+                    <Grid.Style>
+                        <Style TargetType="Grid">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasItems, ElementName=TaskList}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Style>
+                    <StackPanel VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,34,0,0">
+                        <Border Width="46" Height="46" CornerRadius="23" BorderThickness="1.2"
+                                BorderBrush="{DynamicResource LineBrush}" HorizontalAlignment="Center">
+                            <Border.RenderTransform>
+                                <TranslateTransform Y="0" />
+                            </Border.RenderTransform>
+                            <Border.Triggers>
+                                <EventTrigger RoutedEvent="Loaded">
+                                    <BeginStoryboard>
+                                        <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                            <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)"
+                                                             From="0" To="-5" Duration="0:0:2.6">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <SineEase EasingMode="EaseInOut" />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </EventTrigger>
+                            </Border.Triggers>
+                            <Canvas>
+                                <Path Canvas.Left="12.4" Canvas.Top="15.0"
+                                      Data="M 0,7.3 L 6.2,13.5 L 18,0"
+                                      Stroke="{DynamicResource AccentBrush}"
+                                      StrokeThickness="1.8" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Border>
+                        <TextBlock x:Name="EmptyTitle" Text="还没有任务。" FontFamily="{StaticResource SerifFont}"
+                                   FontSize="18" Foreground="{DynamicResource InkBrush}"
+                                   HorizontalAlignment="Center" Margin="0,14,0,0" />
+                        <TextBlock x:Name="EmptyHint" Text="在上面写下今天要做的第一件事，然后按回车。"
+                                   FontSize="13" Foreground="{DynamicResource InkSoftBrush}"
+                                   HorizontalAlignment="Center" Margin="0,7,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <!-- 页脚 -->
+            <Grid Grid.Row="4" Margin="0,10,0,0" x:Name="FooterBar">
+                <TextBlock x:Name="SummaryText" Text="{Binding SummaryText}" FontSize="12"
+                           Foreground="{DynamicResource InkFaintBrush}" VerticalAlignment="Center" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <TextBlock Text="双击任务可编辑" FontSize="11.5"
+                               Foreground="{DynamicResource InkFaintBrush}" VerticalAlignment="Center"
+                               Margin="0,0,14,0" />
+                    <Button x:Name="ClearDoneButton" AutomationProperties.AutomationId="ClearDone" Style="{StaticResource TextButton}"
+                            Content="清除已完成" Click="ClearDone_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- 右侧展开的计时面板 -->
+        <Border x:Name="TimerStage" Grid.Column="1" Width="0" ClipToBounds="True" AllowDrop="True" DragOver="Timer_DragOver" Drop="Timer_Drop"
+                Background="{DynamicResource BgBrush}"
+                BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0">
+            <Viewbox x:Name="TimerStageScaler" Stretch="Uniform" MaxWidth="400" Margin="38,26,40,26" VerticalAlignment="Center" />
+        </Border>
+    </Grid>
+
+        <!-- ============ 撤销提示 ============ -->
+        <Border x:Name="Toast" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+                Margin="0,0,0,58" Background="{DynamicResource ToastBgBrush}" CornerRadius="10"
+                Padding="14,9" Opacity="0" Visibility="Collapsed"
+                Effect="{StaticResource LiftShadow}">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="ToastText" Text="已删除" FontSize="12.5" Foreground="{DynamicResource ToastFgBrush}"
+                           VerticalAlignment="Center" MaxWidth="580" TextWrapping="Wrap" />
+                <Button x:Name="UndoButton" Content="撤销" Click="Undo_Click"
+                        FontSize="12.5" Foreground="{DynamicResource ToastAccentBrush}" Background="Transparent"
+                        BorderThickness="0" Cursor="Hand" Margin="14,0,0,0" Padding="2,0"
+                        VerticalAlignment="Center">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                                <TextBlock Text="撤销" Foreground="{DynamicResource ToastAccentBrush}" FontSize="12.5" />
+                            </Border>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- 计时面板 -->
+        <!-- 定时编辑 -->
+        <Popup x:Name="DuePopup" Placement="Bottom" StaysOpen="False"
+               AllowsTransparency="True" PopupAnimation="Fade"
+               HorizontalOffset="-170" VerticalOffset="8">
+            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    BorderThickness="1" CornerRadius="14" Padding="16,14" Width="292">
+                <StackPanel>
+                    <TextBlock Text="定时" FontSize="12.5" Foreground="{DynamicResource InkFaintBrush}" />
+                    <Border Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="10" Padding="8,6" Margin="0,10,0,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <TextBox x:Name="DueYear" AutomationProperties.AutomationId="DueYear"
+                                     Style="{StaticResource DueSegment}" Width="56" MaxLength="4" Tag="year"
+                                     MouseWheel="DueSegment_Wheel" PreviewTextInput="DueSegment_TextInput"
+                                     PreviewKeyDown="DueSegment_KeyDown" GotFocus="DueSegment_GotFocus" />
+                            <TextBlock Text="年" Style="{StaticResource DueSep}" />
+                            <TextBox x:Name="DueMonth" AutomationProperties.AutomationId="DueMonth"
+                                     Style="{StaticResource DueSegment}" Width="30" MaxLength="2" Tag="month"
+                                     MouseWheel="DueSegment_Wheel" PreviewTextInput="DueSegment_TextInput"
+                                     PreviewKeyDown="DueSegment_KeyDown" GotFocus="DueSegment_GotFocus" />
+                            <TextBlock Text="月" Style="{StaticResource DueSep}" />
+                            <TextBox x:Name="DueDay" AutomationProperties.AutomationId="DueDay"
+                                     Style="{StaticResource DueSegment}" Width="30" MaxLength="2" Tag="day"
+                                     MouseWheel="DueSegment_Wheel" PreviewTextInput="DueSegment_TextInput"
+                                     PreviewKeyDown="DueSegment_KeyDown" GotFocus="DueSegment_GotFocus" />
+                            <TextBlock Text="日" Style="{StaticResource DueSep}" Margin="0,0,6,0" />
+
+                            <TextBox x:Name="DueHour" AutomationProperties.AutomationId="DueHour"
+                                     Style="{StaticResource DueSegment}" Width="30" MaxLength="2" Tag="hour"
+                                     MouseWheel="DueSegment_Wheel" PreviewTextInput="DueSegment_TextInput"
+                                     PreviewKeyDown="DueSegment_KeyDown" GotFocus="DueSegment_GotFocus" />
+                            <TextBlock Text=":" Style="{StaticResource DueSep}" />
+                            <TextBox x:Name="DueMinute" AutomationProperties.AutomationId="DueMinute"
+                                     Style="{StaticResource DueSegment}" Width="30" MaxLength="2" Tag="minute"
+                                     MouseWheel="DueSegment_Wheel" PreviewTextInput="DueSegment_TextInput"
+                                     PreviewKeyDown="DueSegment_KeyDown" GotFocus="DueSegment_GotFocus" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="滚轮或键盘都可调整"
+                               FontSize="11" Foreground="{DynamicResource InkFaintBrush}" Margin="2,6,0,0" />
+                    <UniformGrid Columns="2" Margin="0,8,0,0">
+                        <Button Content="今天 18:00" Tag="0" Click="DueQuick_Click"
+                                Style="{StaticResource TextButton}" Margin="0,0,4,4" HorizontalAlignment="Stretch" />
+                        <Button Content="明天 09:00" Tag="1" Click="DueQuick_Click"
+                                Style="{StaticResource TextButton}" Margin="4,0,0,4" HorizontalAlignment="Stretch" />
+                        <Button Content="明天 18:00" Tag="2" Click="DueQuick_Click"
+                                Style="{StaticResource TextButton}" Margin="0,0,4,0" HorizontalAlignment="Stretch" />
+                        <Button Content="下周一 09:00" Tag="3" Click="DueQuick_Click"
+                                Style="{StaticResource TextButton}" Margin="4,0,0,0" HorizontalAlignment="Stretch" />
+                    </UniformGrid>
+                    <Grid Margin="0,10,0,0">
+                        <Button Content="清除" AutomationProperties.AutomationId="DueClear" Click="DueClear_Click" Style="{StaticResource TextButton}"
+                                HorizontalAlignment="Left" />
+                        <Button Content="确定" AutomationProperties.AutomationId="DueOk" Click="DueOk_Click" Style="{StaticResource AccentButton}"
+                                HorizontalAlignment="Right" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <Popup x:Name="TimerPopup" Placement="Bottom" StaysOpen="True"
+               AllowsTransparency="True" PopupAnimation="Fade"
+               HorizontalOffset="-222" VerticalOffset="10">
+            <Border x:Name="TimerCompactHost" AllowDrop="True" DragOver="Timer_DragOver" Drop="Timer_Drop"
+                MouseLeftButtonDown="TimerCompactHost_MouseLeftButtonDown"
+                MouseMove="TimerCompactHost_MouseMove"
+                MouseLeftButtonUp="TimerCompactHost_MouseLeftButtonUp">
+                <controls:TimerPanel x:Name="Timer" />
+            </Border>
+        </Popup>
+
+        <!-- 换肤过渡：先盖住旧配色，再淡出露出新配色 -->
+        <Grid x:Name="ThemeOverlay" Grid.RowSpan="2" IsHitTestVisible="False"
+              Visibility="Collapsed" Panel.ZIndex="99" />
+    </Grid>
+</Window>

@@ -1,0 +1,4 @@
+# 之前 dev_dependencies 里有 flutter_lints，但没有这个文件，lint 实际没生效。
+# 加进来之后 `flutter analyze` 才会真正跑推荐规则（CI 里是 continue-on-error，
+# 不会因为 warning 挡住出包）。
+include: package:flutter_lints/flutter.yaml

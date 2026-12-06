@@ -1,0 +1,116 @@
+﻿<UserControl x:Class="FireTick.Controls.TimerPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource SansFont}">
+
+    <Border x:Name="Card" Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+            CornerRadius="16" Padding="18,14,18,16" Width="248">
+        <StackPanel>
+            <!-- 标题 -->
+            <Grid>
+                <TextBlock Text="计时" FontSize="13" Foreground="{DynamicResource InkFaintBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                <StackPanel x:Name="HeaderButtons" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,0,0">
+                    <Button x:Name="MinimizeButton" Content="—" Visibility="Collapsed"
+                            AutomationProperties.AutomationId="TimerMinimize"
+                            AutomationProperties.Name="小窗"
+                            Width="18" Height="18" FontSize="9" Margin="0,0,2,0"
+                            Foreground="{DynamicResource InkFaintBrush}"
+                            Background="Transparent" BorderThickness="0" Cursor="Hand"
+                            ToolTip="小窗" Click="Minimize_Click">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border Background="Transparent" CornerRadius="6">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+
+                    <Button x:Name="CloseButton" Content="✕"
+                            AutomationProperties.AutomationId="TimerClose"
+                            AutomationProperties.Name="关闭"
+                            Width="18" Height="18" FontSize="8"
+                            Foreground="{DynamicResource InkFaintBrush}"
+                            Background="Transparent" BorderThickness="0" Cursor="Hand"
+                            ToolTip="关闭" Click="Close_Click">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border Background="Transparent" CornerRadius="6">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- 时钟 -->
+            <Grid x:Name="ClockHost" Height="152" Margin="0,4,0,0">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="ClockShift" Y="0" />
+                </Grid.RenderTransform>
+                <TextBlock x:Name="DueBadge" Visibility="Collapsed"
+                           HorizontalAlignment="Left" VerticalAlignment="Top"
+                           Margin="16,2,0,0"
+                           FontFamily="{StaticResource SerifFont}" FontSize="11.5"
+                           Foreground="{DynamicResource InkFaintBrush}" />
+                <Canvas x:Name="Clock" Width="136" Height="136" Background="Transparent"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Cursor="Hand"
+                        MouseLeftButtonDown="Clock_MouseDown"
+                        MouseMove="Clock_MouseMove"
+                        MouseLeftButtonUp="Clock_MouseUp" />
+            </Grid>
+
+            <!-- 进度条：开始时从无到有弹出 -->
+            <Grid x:Name="ProgressHost" Height="0" ClipToBounds="True">
+                <Border x:Name="ProgressTrack" Width="196" Height="5" CornerRadius="2.5"
+                        Background="{DynamicResource LineBrush}"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        RenderTransformOrigin="0.5,0.5">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="ProgressTrackScale" ScaleX="1" ScaleY="0" />
+                    </Border.RenderTransform>
+                    <Border x:Name="ProgressFill" Width="0" CornerRadius="2.5"
+                            Background="{DynamicResource AccentBrush}"
+                            HorizontalAlignment="Left" />
+                </Border>
+            </Grid>
+
+            <!-- 数字时间 -->
+            <Grid x:Name="DigitalHost" Margin="0,10,0,0">
+                <Grid.RenderTransform>
+                    <TranslateTransform x:Name="DigitalShift" Y="0" />
+                </Grid.RenderTransform>
+                <TextBlock x:Name="DigitalText" AutomationProperties.AutomationId="TimerDigital" Text="25:00"
+                           FontFamily="{StaticResource SerifFont}" FontSize="30"
+                           Foreground="{DynamicResource InkBrush}"
+                           HorizontalAlignment="Center" Cursor="Hand"
+                           ToolTip="点击可直接输入时间"
+                           MouseLeftButtonDown="Digital_Click" />
+                <StackPanel x:Name="DigitalEditor" Orientation="Horizontal"
+                            HorizontalAlignment="Center" Visibility="Collapsed">
+                    <TextBox x:Name="TimerHours" AutomationProperties.AutomationId="TimerH" Style="{StaticResource TimerSegment}"
+                             KeyDown="TimerSegment_KeyDown" LostFocus="TimerSegment_LostFocus" />
+                    <TextBlock Text=":" Style="{StaticResource TimerColon}" />
+                    <TextBox x:Name="TimerMinutes" AutomationProperties.AutomationId="TimerM" Style="{StaticResource TimerSegment}"
+                             KeyDown="TimerSegment_KeyDown" LostFocus="TimerSegment_LostFocus" />
+                    <TextBlock Text=":" Style="{StaticResource TimerColon}" />
+                    <TextBox x:Name="TimerSeconds" AutomationProperties.AutomationId="TimerS" Style="{StaticResource TimerSegment}"
+                             KeyDown="TimerSegment_KeyDown" LostFocus="TimerSegment_LostFocus" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 操作 -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
+                <Button x:Name="PrimaryButton" AutomationProperties.AutomationId="TimerStart" Content="开始" Style="{StaticResource AccentButton}"
+                        Height="34" VerticalAlignment="Center" Click="Primary_Click" />
+                <Button x:Name="ResetButton" AutomationProperties.AutomationId="TimerReset" Content="重置" Style="{StaticResource TextButton}"
+                        Height="34" VerticalAlignment="Center" Margin="10,0,0,0" Click="Reset_Click" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

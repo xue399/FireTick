@@ -1,0 +1,37 @@
+{
+  "Version": 1,
+  "Theme": "dark",
+  "Desktop": { "Accent": "warm" },
+  "Window": { "Left": 240, "Top": 60, "Width": 980, "Height": 760, "Maximized": false },
+  "Tasks": [
+    {
+      "Id": "golden-full",
+      "Title": "带全部字段的任务",
+      "Done": false,
+      "Important": true,
+      "CreatedAt": "2026-12-06T10:00:00+08:00",
+      "DueAt": "2026-12-07T09:00:00+08:00",
+      "DoneAt": "2026-12-05T21:30:00+08:00",
+      "Note": "先列三件事，再决定顺序",
+      "Repeat": "weekly",
+      "HasTime": true,
+      "SubTasks": [
+        { "Id": "s-1", "Title": "写提纲", "Done": true },
+        { "Id": "s-2", "Title": "补数据", "Done": false }
+      ],
+      "FutureField": "keep-me"
+    },
+    {
+      "Id": "golden-min",
+      "Title": "只有最小字段的任务",
+      "Done": true,
+      "Important": false,
+      "CreatedAt": "2026-12-01T08:00:00+08:00",
+      "DueAt": null,
+      "DoneAt": null,
+      "Note": "",
+      "Repeat": "none",
+      "SubTasks": []
+    }
+  ]
+}

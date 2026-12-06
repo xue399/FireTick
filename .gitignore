@@ -1,0 +1,48 @@
+﻿# 构建产物
+bin/
+obj/
+dist/
+
+# GitHub Release 材料（安装包体积大，走 Release 附件，不入库）
+release/
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# 本地构建缓存与离线源配置
+.dotnet-home/
+.packages/
+NuGet.config
+
+# 运行数据（用户任务）
+data/
+*.corrupt-*.json
+
+# 内部工作记录（不在公开仓库里展示）
+docs/internal/
+# Flutter（mobile/）
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/android/
+mobile/.idea/
+mobile/*.iml
+mobile/pubspec.lock
+
+# Android 签名材料（只在 CI 里由 Secrets 生成，绝不入库）
+key.properties
+*.jks
+*.keystore
+
+# 本地快照目录（含源码副本与 zip）
+backup/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 本机辅助脚本
+publish-github.ps1

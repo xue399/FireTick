@@ -1,0 +1,416 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'pages/home_page.dart';
+import 'services/store.dart';
+import 'theme/ft_theme.dart';
+import 'theme/tokens.dart';
+import 'theme/type.dart';
+import 'widgets/launch_reveal.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // 先读「启动揭示播过没有」和「主题模式」再起界面：否则第一帧先露出主界面、
+  // 第二帧才盖上橙色，会闪一下。读一个几十字节的文件只花几毫秒。
+  final Store store = Store();
+  bool seen = false;
+  ThemeMode mode = ThemeMode.system;
+  try {
+    final Map<String, dynamic> state = await store.loadState();
+    seen = state['LaunchSeen'] == true;
+    final Object? saved = state['ThemeMode'];
+    if (saved is String) {
+      mode = ThemeMode.values.firstWhere(
+        (ThemeMode value) => value.name == saved,
+        orElse: () => ThemeMode.system,
+      );
+    } else {
+      // 老版本把明暗存在 data.json 的 Theme 里，迁移时沿用一次
+      final String? hint = await store.readThemeHint();
+      if (hint == 'dark') {
+        mode = ThemeMode.dark;
+      } else if (hint == 'light') {
+        mode = ThemeMode.light;
+      }
+    }
+  } catch (_) {
+    seen = true;
+  }
+
+  // 通知初始化放在首帧之后（HomePage 里做）：Android 弹权限框需要 Activity，
+  // 早于首帧容易拿不到。
+  runApp(FireTickApp(revealLaunch: !seen, initialMode: mode));
+}
+
+class FireTickApp extends StatefulWidget {
+  const FireTickApp({
+    super.key,
+    this.revealLaunch = false,
+    this.initialMode = ThemeMode.system,
+  });
+
+  /// 是否播启动揭示（只在第一次冷启动为 true）。
+  final bool revealLaunch;
+
+  /// 夜间模式的初始档位：跟系统 / 浅色 / 深色。
+  final ThemeMode initialMode;
+
+  @override
+  State<FireTickApp> createState() => _FireTickAppState();
+}
+
+class _FireTickAppState extends State<FireTickApp>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  final _store = Store();
+
+  /// 跟系统 / 浅色 / 深色。
+  late ThemeMode _mode = widget.initialMode;
+
+  /// 系统当前亮度（`_mode == system` 时用它）。
+  late Brightness _platform = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+
+  /// 启动揭示：第一次冷启动播一次，播完写 state.json。
+  late bool _revealLaunch = widget.revealLaunch;
+
+  /// 主题切换的旧画面快照（圆形扩散用）。
+  ui.Image? _snapshot;
+  Offset? _revealOrigin;
+
+  late final AnimationController _launch = AnimationController(
+    vsync: this,
+    duration: FtMotion.launch,
+  );
+  late final AnimationController _reveal = AnimationController(
+    vsync: this,
+    duration: FtMotion.reveal,
+  );
+
+  final GlobalKey _captureKey = GlobalKey();
+
+  bool get _isDark =>
+      _mode == ThemeMode.dark ||
+      (_mode == ThemeMode.system && _platform == Brightness.dark);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    if (_revealLaunch) {
+      _store.markLaunchSeen();
+      // 系统要求减少动画：不播揭示，直接给内容（也不能留一个跑着的 Ticker）
+      final bool reduceMotion = WidgetsBinding
+              .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+      if (reduceMotion) {
+        _launch.value = 1;
+        _revealLaunch = false;
+      } else {
+        _launch.forward(from: 0).whenComplete(() {
+          if (mounted) {
+            setState(() => _revealLaunch = false);
+          }
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _launch.dispose();
+    _reveal.dispose();
+    // 快照在这里不 dispose：可能已经排了一次「下一帧再释放」，
+    // 重复 dispose 会断言。进程结束由系统回收。
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    final Brightness next = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    if (_platform == next) {
+      return;
+    }
+    if (_mode == ThemeMode.system) {
+      setState(() => _platform = next);
+    } else {
+      // 不在「跟系统」档也要记住最新值：否则切回「跟系统」时会用旧值算错明暗
+      _platform = next;
+    }
+  }
+
+  Future<void> _persistMode(ThemeMode mode) async {
+    try {
+      final Map<String, dynamic> state = await _store.loadState();
+      state['ThemeMode'] = mode.name;
+      await _store.saveState(state);
+    } catch (error) {
+      debugPrint('保存主题模式失败：$error');
+    }
+  }
+
+  /// 切换主题档位：明暗真的变了就从 [origin]（按钮的全局坐标）做圆形扩散，
+  /// 否则（比如浅色 → 跟系统，但系统正好是浅色）只记一下档位。
+  Future<void> _changeMode(ThemeMode mode, Offset origin) async {
+    if (mode == _mode) {
+      return;
+    }
+
+    // 现读系统亮度，别用可能已经过时的缓存值
+    final Brightness platform = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final bool wasDark = _isDark;
+    final bool willDark = mode == ThemeMode.dark ||
+        (mode == ThemeMode.system && platform == Brightness.dark);
+    final bool needsReveal = wasDark != willDark && !_reveal.isAnimating;
+
+    // 扩散要旧画面的快照，必须在切主题之前截
+    ui.Image? shot;
+    if (needsReveal) {
+      shot = await _capture();
+      if (!mounted) {
+        shot?.dispose();
+        return;
+      }
+    }
+
+    // 档位先落盘：动画能不能播都不影响「用户的选择被记住」
+    await _persistMode(mode);
+    if (!mounted) {
+      shot?.dispose();
+      return;
+    }
+
+    _dropSnapshotLater();
+    setState(() {
+      _mode = mode;
+      _platform = platform;
+      _snapshot = shot;
+      _revealOrigin = origin;
+    });
+
+    if (shot == null) {
+      return;
+    }
+
+    _reveal.forward(from: 0).whenComplete(_dropSnapshotLater);
+  }
+
+  /// 截当前界面：拿到旧主题的样子，铺在新主题上面再用圆形裁掉。
+  Future<ui.Image?> _capture() async {
+    final RenderObject? renderObject = _captureKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderRepaintBoundary) {
+      return null;
+    }
+    try {
+      // 等这一帧画完再截，避免拿到上一帧或命中“需要重绘”的断言
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) {
+        return null;
+      }
+      final double ratio = View.of(context).devicePixelRatio.clamp(1.0, 3.0).toDouble();
+      return await renderObject.toImage(pixelRatio: ratio);
+    } catch (_) {
+      // 截不到就退回“直接切”（相当于没有扩散动画），不影响可用性
+      return null;
+    }
+  }
+
+  void _dropSnapshotLater() {
+    if (!mounted) {
+      return;
+    }
+    final ui.Image? old = _snapshot;
+    if (old == null) {
+      return;
+    }
+    setState(() => _snapshot = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+  }
+
+  ThemeData _theme(Tint tint) {
+    final Brightness brightness = tint.isDark ? Brightness.dark : Brightness.light;
+    final ColorScheme scheme = ColorScheme.fromSeed(
+      seedColor: tint.accent,
+      brightness: brightness,
+    ).copyWith(
+      primary: tint.accent,
+      onPrimary: tint.onAccent,
+      surface: tint.surface,
+      onSurface: tint.ink,
+      surfaceTint: tint.accent,
+    );
+
+    final ThemeData base = ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: tint.bg,
+      splashFactory: InkSparkle.splashFactory,
+      dividerColor: tint.line,
+      // 页面过场：12px 上浮 + 淡入，和 App 里其它动效同一套节奏
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: _FtPageTransitions(),
+          TargetPlatform.iOS: _FtPageTransitions(),
+          TargetPlatform.macOS: _FtPageTransitions(),
+        },
+      ),
+    );
+
+    // 字体只在 FtType 里定义（含 MiSans / GeistMono 回退与等宽数字），
+    // Material 自己的文字样式也挂上去，避免对话框里出现另一套字号。
+    final TextTheme text = TextTheme(
+      displayLarge: FtType.display(tint.ink),
+      displayMedium: FtType.display(tint.ink),
+      displaySmall: FtType.title(tint.ink),
+      headlineMedium: FtType.title(tint.ink),
+      headlineSmall: FtType.title(tint.ink),
+      titleLarge: FtType.title(tint.ink),
+      titleMedium: FtType.title(tint.ink),
+      titleSmall: FtType.body(tint.ink),
+      bodyLarge: FtType.body(tint.ink),
+      bodyMedium: FtType.body(tint.ink),
+      bodySmall: FtType.caption(tint.inkSoft),
+      labelLarge: FtType.body(tint.ink),
+      labelMedium: FtType.caption(tint.ink),
+      labelSmall: FtType.caption(tint.inkFaint),
+    );
+
+    return base.copyWith(
+      textTheme: text.apply(bodyColor: tint.ink, displayColor: tint.ink),
+      splashFactory: InkSparkle.splashFactory,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Tint tint = _isDark ? Tint.dark : Tint.light;
+
+    final Widget app = MaterialApp(
+      title: 'FireTick',
+      debugShowCheckedModeBanner: false,
+      theme: _theme(tint),
+      // 主题切换用圆形扩散自己过渡，不要 Material 再插值一遍
+      themeAnimationDuration: Duration.zero,
+      // 日期/时间选择器、对话框按钮全部走中文
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const <Locale>[Locale('zh', 'CN'), Locale('en')],
+      localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: HomePage(
+        themeMode: _mode,
+        onPickThemeMode: _changeMode,
+      ),
+    );
+
+    final Offset? origin = _revealOrigin;
+    final ui.Image? snapshot = _snapshot;
+
+    // 根 Stack 在 MaterialApp 之上，没有 Directionality 就解析不了默认的
+    // AlignmentDirectional（Stack 有非 Positioned 子节点时会直接断言），
+    // 所以这里显式给一个。
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: FtTheme(
+        tint: tint,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            FtLaunchReveal(
+              animation: _launch,
+              active: _revealLaunch,
+              child: RepaintBoundary(key: _captureKey, child: app),
+            ),
+            if (snapshot != null && origin != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _reveal,
+                    builder: (BuildContext context, Widget? child) {
+                      return ClipPath(
+                        clipper: _OldThemeClipper(
+                          origin: origin,
+                          progress: _reveal.value,
+                        ),
+                        child: RawImage(image: snapshot, fit: BoxFit.fill),
+                      );
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 把旧主题快照裁掉「已经扩散到的圆」，露出下面新主题的界面。
+class _OldThemeClipper extends CustomClipper<Path> {
+  _OldThemeClipper({required this.origin, required this.progress});
+
+  final Offset origin;
+  final double progress;
+
+  @override
+  Path getClip(Size size) {
+    final double maxRadius = <Offset>[
+      Offset.zero,
+      Offset(size.width, 0),
+      Offset(0, size.height),
+      Offset(size.width, size.height),
+    ]
+        .map((Offset corner) => (corner - origin).distance)
+        .reduce((double a, double b) => a > b ? a : b);
+
+    final double radius =
+        maxRadius * Curves.easeInOutCubic.transform(progress.clamp(0.0, 1.0).toDouble());
+    final Path full = Path()..addRect(Offset.zero & size);
+    final Path circle = Path()..addOval(Rect.fromCircle(center: origin, radius: radius));
+    return Path.combine(PathOperation.difference, full, circle);
+  }
+
+  @override
+  bool shouldReclip(_OldThemeClipper oldClipper) =>
+      oldClipper.progress != progress || oldClipper.origin != origin;
+}
+
+/// 页面过场：上浮 12px + 淡入，退场反过来。系统「移除动画」时直接切。
+class _FtPageTransitions extends PageTransitionsBuilder {
+  const _FtPageTransitions();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (route.isFirst || FtMotion.reduced(context)) {
+      return child;
+    }
+
+    final CurvedAnimation curved = CurvedAnimation(
+      parent: animation,
+      curve: FtMotion.enterCurve,
+      reverseCurve: FtMotion.exitCurve,
+    );
+
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.03),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
+}

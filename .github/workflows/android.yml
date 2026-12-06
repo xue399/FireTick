@@ -1,0 +1,151 @@
+name: android
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # 复用 Gradle 依赖缓存：既快，也能绕开 Maven 中央仓库的限流
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: 环境信息
+        run: |
+          flutter --version
+          dart --version
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" || true
+
+      # CI 镜像里新装的 SDK 组件（如 android-37）常常还没接受许可，
+      # 不处理会让 Gradle 在下载组件时直接失败。
+      - name: 接受 Android SDK 许可
+        run: |
+          yes | flutter doctor --android-licenses || true
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          fi
+          echo "--- 许可状态 ---"
+          flutter doctor -v 2>&1 | sed -n '/Android toolchain/,/^\[/p' | head -20 || true
+
+      # 仓库里只放 Dart 代码与 pubspec，Android 平台目录由这里生成
+      - name: 生成 Android 平台目录
+        run: |
+          flutter create --platforms=android --project-name firetick_mobile --org com.firetick /tmp/scaffold
+          rm -rf mobile/android
+          cp -r /tmp/scaffold/android mobile/android
+          ls -la mobile/android
+
+      # 有签名密钥（仓库 Secrets）就出可发布的 APK；没有就沿用模板的 debug 签名，
+      # 保证本地/无密钥分支也能出包。
+      - name: 配置签名（可选）
+        working-directory: mobile/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "没有 ANDROID_KEYSTORE_BASE64，沿用 debug 签名"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/upload-keystore.jks
+          {
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyPassword=$KEY_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "storeFile=upload-keystore.jks"
+          } > key.properties
+          echo "签名配置已写入"
+
+      # flutter_local_notifications 需要 core library desugaring 与
+      # POST_NOTIFICATIONS 权限；android/ 是上一步现生成的，补丁只能打在这里。
+      # 脚本失败会直接中断构建，避免产出一个“通知永远不响”的 APK。
+      - name: 应用 Android 补丁（desugaring + 权限 + 图标 + 签名）
+        run: python3 mobile/tool/android_patch.py mobile/android
+
+      - name: 拉依赖
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: 静态检查
+        working-directory: mobile
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      # 单元测试在 CI 里跑：重复规则、快速添加解析、
+      # 换序算法、弹簧曲线、数据契约、手势命中都在这。
+      # 这些是**门禁**：红了就不出包，别让"测试挂了但 APK 照发"继续发生。
+      - name: 单元测试
+        working-directory: mobile
+        run: flutter test --reporter expanded
+
+      - name: 构建 APK（限流时自动重试）
+        working-directory: mobile
+        run: |
+          # 只对网络抖动（Maven 429）有意义；代码错误重试也没用，所以次数和间隔都收小
+          delays=(15 30)
+          for attempt in 1 2 3; do
+            echo "===== 第 $attempt 次构建 ====="
+            if flutter build apk --release; then
+              echo "构建成功"
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              wait_s=${delays[$((attempt-1))]}
+              echo "失败，${wait_s} 秒后重试"
+              sleep "$wait_s"
+            fi
+          done
+          echo "三次构建都失败"
+          exit 1
+
+      - name: 显示产物
+        run: ls -lh mobile/build/app/outputs/flutter-apk/
+
+      - name: 失败诊断
+        if: failure()
+        run: |
+          echo "===== flutter doctor ====="
+          flutter doctor -v || true
+          echo "===== android 目录 ====="
+          ls -la mobile/android || true
+          echo "===== build.gradle ====="
+          cat mobile/android/app/build.gradle.kts 2>/dev/null || cat mobile/android/app/build.gradle 2>/dev/null || true
+          echo "===== AndroidManifest ====="
+          head -30 mobile/android/app/src/main/AndroidManifest.xml 2>/dev/null || true
+          echo "===== gradle 版本 ====="
+          cat mobile/android/gradle/wrapper/gradle-wrapper.properties 2>/dev/null || true
+          echo "===== 已安装 SDK 组件 ====="
+          ls "$ANDROID_HOME/platforms" 2>/dev/null || true
+          ls "$ANDROID_HOME/build-tools" 2>/dev/null || true
+
+      - name: 上传 APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FireTick-android-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

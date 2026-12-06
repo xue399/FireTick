@@ -1,0 +1,50 @@
+name: firetick_mobile
+description: FireTick 移动端任务清单
+publish_to: 'none'
+version: 1.0.1+3
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # 中文日期/时间选择器、对话框按钮（官方包，不引入第三方插件）
+  flutter_localizations:
+    sdk: flutter
+  # 只用官方插件，减少与 Flutter 版本的兼容风险
+  path_provider: ^2.1.4
+  # 系统通知（倒计时到点 / 任务截止）。这是本项目唯一的第三方插件，
+  # 需要 Android 工程打开 desugaring 与 POST_NOTIFICATIONS 权限，
+  # 生成规则见 mobile/tool/android_patch.py。
+  flutter_local_notifications: ^17.2.4
+  # 17.x 依赖 timezone 0.9.x；这里跟它对齐，别把上界开到 0.10
+  # （0.10 重整过 tz 数据库的入口文件）
+  timezone: ^0.9.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  # 字体是可选的：把字体文件放进 assets/fonts/（见该目录下的 README.md），
+  # 然后取消下面这段注释即可。缺文件时 Flutter 会拒绝构建，所以默认关闭；
+  # 不启用也不影响功能——数字等宽用的是 FontFeature.tabularFigures，
+  # 不依赖字体文件。
+  #
+  # fonts:
+  #   - family: MiSans
+  #     fonts:
+  #       - asset: assets/fonts/MiSans-Regular.ttf
+  #       - asset: assets/fonts/MiSans-Medium.ttf
+  #         weight: 500
+  #       - asset: assets/fonts/MiSans-Semibold.ttf
+  #         weight: 600
+  #   - family: GeistMono
+  #     fonts:
+  #       - asset: assets/fonts/GeistMono-Regular.ttf
+  #       - asset: assets/fonts/GeistMono-SemiBold.ttf
+  #         weight: 600
