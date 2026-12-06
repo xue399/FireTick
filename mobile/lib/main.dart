@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/home_page.dart';
 import 'services/crash_log.dart';
+import 'services/exit_diagnostics.dart';
 import 'services/store.dart';
 import 'theme/ft_theme.dart';
 import 'theme/tokens.dart';
@@ -88,9 +89,11 @@ class _FireTickAppState extends State<FireTickApp>
   Future<void> _boot() async {
     bool seen = false;
     ThemeMode mode = ThemeMode.system;
+    int lastExitSeen = 0;
     try {
       final Map<String, dynamic> state = await _store.loadState();
       seen = state['LaunchSeen'] == true;
+      lastExitSeen = (state['LastExitSeen'] as num?)?.toInt() ?? 0;
       final Object? saved = state['ThemeMode'];
       if (saved is String) {
         mode = ThemeMode.values.firstWhere(
@@ -137,24 +140,96 @@ class _FireTickAppState extends State<FireTickApp>
       }
     }
 
+    unawaited(_showExitInfoIfAny(lastExitSeen));
     unawaited(_showCrashLogIfAny());
   }
 
-  /// 上一次进程如果留下崩溃记录，启动后弹出来给用户复制。
-  Future<void> _showCrashLogIfAny() async {
-    final String? text = await CrashLog.read();
-    if (text == null || !mounted) {
+  /// 上次进程是崩溃/ANR 退出的话，把 ApplicationExitInfo（含 tombstone）弹出来。
+  Future<void> _showExitInfoIfAny(int lastSeen) async {
+    final List<Map<String, dynamic>> reasons = await ExitDiagnostics.exitReasons();
+    if (reasons.isEmpty) {
       return;
     }
-    await CrashLog.clear();
+
+    int newest = lastSeen;
+    final List<Map<String, dynamic>> fresh = <Map<String, dynamic>>[];
+    for (final Map<String, dynamic> item in reasons) {
+      final int stamp = (item['timestamp'] as num?)?.toInt() ?? 0;
+      if (stamp > newest) {
+        newest = stamp;
+      }
+      final Object? reason = item['reason'];
+      // 2 信号终止 / 3 内存不足 / 4 Java 崩溃 / 5 原生崩溃 / 6 ANR /
+      // 7 初始化失败 / 9 资源过度 / 13 被系统冻结：这些都值得看一眼
+      final bool crashy = reason == 2 ||
+          reason == 3 ||
+          reason == 4 ||
+          reason == 5 ||
+          reason == 6 ||
+          reason == 7 ||
+          reason == 9 ||
+          reason == 13;
+      if (crashy && stamp > lastSeen) {
+        fresh.add(item);
+      }
+    }
+
+    if (fresh.isEmpty || !mounted) {
+      if (newest > lastSeen) {
+        await _rememberExitStamp(newest);
+      }
+      return;
+    }
+
+    final bool shown = await _showTextDialog('上次退出记录', _formatExitInfo(fresh));
+    // 只有真的弹出来才记下时间戳：否则下次启动还能再试一次
+    if (shown && newest > lastSeen) {
+      await _rememberExitStamp(newest);
+    }
+  }
+
+  Future<void> _rememberExitStamp(int newest) async {
+    try {
+      final Map<String, dynamic> state = await _store.loadState();
+      state['LastExitSeen'] = newest;
+      await _store.saveState(state);
+    } catch (_) {}
+  }
+
+  String _formatExitInfo(List<Map<String, dynamic>> items) {
+    final StringBuffer buffer = StringBuffer();
+    for (final Map<String, dynamic> item in items) {
+      final int? stamp = (item['timestamp'] as num?)?.toInt();
+      final String when = stamp == null
+          ? '未知时间'
+          : DateTime.fromMillisecondsSinceEpoch(stamp).toString();
+      buffer.writeln('时间：$when');
+      buffer.writeln(
+        '原因：${ExitDiagnostics.reasonName(item['reason'])}（${item['reason']}）',
+      );
+      final String desc = item['description']?.toString() ?? '';
+      if (desc.isNotEmpty) {
+        buffer.writeln('描述：$desc');
+      }
+      final String trace = item['trace']?.toString() ?? '';
+      if (trace.isNotEmpty) {
+        buffer.writeln('--- trace ---');
+        buffer.writeln(trace.length > 12000 ? trace.substring(0, 12000) : trace);
+      }
+      buffer.writeln();
+    }
+    return buffer.toString();
+  }
+
+  Future<bool> _showTextDialog(String title, String text) async {
     final BuildContext? dialogContext = _navKey.currentContext;
     if (dialogContext == null || !mounted) {
-      return;
+      return false;
     }
     await showDialog<void>(
       context: dialogContext,
       builder: (BuildContext context) => AlertDialog(
-        title: const Text('上次启动出错了'),
+        title: Text(title),
         content: SizedBox(
           width: double.maxFinite,
           height: 320,
@@ -177,6 +252,19 @@ class _FireTickAppState extends State<FireTickApp>
         ],
       ),
     );
+    return true;
+  }
+
+  /// 上一次进程如果留下崩溃记录，启动后弹出来给用户复制。
+  Future<void> _showCrashLogIfAny() async {
+    final String? text = await CrashLog.read();
+    if (text == null || !mounted) {
+      return;
+    }
+    final bool shown = await _showTextDialog('上次启动出错了', text);
+    if (shown) {
+      await CrashLog.clear();
+    }
   }
 
   @override

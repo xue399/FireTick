@@ -48,6 +48,63 @@ RECEIVERS = """        <receiver android:exported="false" android:name="com.dext
         </receiver>
 """
 
+#: 退出诊断通道：Android 11+ 的 ApplicationExitInfo 能拿到上次进程为什么退出
+#: （包括原生崩溃的 tombstone），不依赖 adb 就能在下次启动时弹给用户看。
+DIAGNOSTICS_CHANNEL = 'firetick/diagnostics'
+
+MAIN_ACTIVITY_TEMPLATE = '''package {package}
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.BufferedReader
+import java.io.InputStreamReader
+
+class MainActivity : FlutterActivity() {{
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "{channel}")
+            .setMethodCallHandler {{ call, result ->
+                if (call.method == "exitReasons") {{
+                    result.success(readExitReasons())
+                }} else {{
+                    result.notImplemented()
+                }}
+            }}
+    }}
+
+    private fun readExitReasons(): List<Map<String, Any?>> {{
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {{
+            return emptyList()
+        }}
+        val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        return try {{
+            manager.getHistoricalProcessExitReasons(packageName, 0, 8).map {{ info ->
+                val trace = try {{
+                    info.traceInputStream?.use {{ stream ->
+                        BufferedReader(InputStreamReader(stream)).readText().take(200_000)
+                    }} ?: ""
+                }} catch (error: Exception) {{
+                    ""
+                }}
+                mapOf(
+                    "timestamp" to info.timestamp,
+                    "reason" to info.reason,
+                    "description" to info.description,
+                    "importance" to info.importance,
+                    "trace" to trace
+                )
+            }}
+        }} catch (error: Exception) {{
+            emptyList()
+        }}
+    }}
+}}
+'''
+
 APP_LABEL = 'FireTick'
 ICON_COLOR = '#D97757'
 
@@ -418,6 +475,27 @@ def patch_icons(android_dir: pathlib.Path) -> None:
     print(f'[android_patch] 图标已写入 {copied} 个尺寸 + 自适应图标，背景 {ICON_COLOR}')
 
 
+def patch_diagnostics(android_dir: pathlib.Path) -> None:
+    """把 MainActivity 换成带退出诊断通道的版本（Android 11+ 的 ApplicationExitInfo）。"""
+    candidates = list(android_dir.glob('app/src/main/kotlin/**/MainActivity.kt'))
+    if not candidates:
+        print('[android_patch] 没找到 MainActivity.kt，跳过退出诊断注入')
+        return
+
+    path = candidates[0]
+    text = path.read_text(encoding='utf-8-sig')
+    match = re.search(r'^package\s+([\w.]+)', text, re.MULTILINE)
+    if not match:
+        print('[android_patch] MainActivity 里没有 package 声明，跳过退出诊断注入')
+        return
+
+    package = match.group(1)
+    content = MAIN_ACTIVITY_TEMPLATE.format(package=package, channel=DIAGNOSTICS_CHANNEL)
+    if text != content:
+        path.write_text(content, encoding='utf-8')
+        print(f'[android_patch] 已注入退出诊断通道（{package}）')
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         fail('用法：python3 mobile/tool/android_patch.py <mobile/android 目录>')
@@ -430,6 +508,7 @@ def main() -> None:
     patch_signing(android_dir)
     patch_manifest(android_dir)
     patch_icons(android_dir)
+    patch_diagnostics(android_dir)
     print('[android_patch] 完成')
 
 
