@@ -108,6 +108,10 @@ object CrashLogger {{
                 ""
             }} else {{
                 val text = file.readText()
+                // 启动日志只用于诊断：超过 64KB 就只留最后 8KB，避免无限增长
+                if (text.length > 64_000) {{
+                    file.writeText(text.substring(text.length - 8000))
+                }}
                 if (text.length > 6000) text.substring(text.length - 6000) else text
             }}
         }} catch (_: Throwable) {{

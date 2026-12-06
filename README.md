@@ -197,6 +197,8 @@
   全部完成纸屑、减少动画全覆盖），规范与令牌见 [docs/motion.md](docs/motion.md)
 - 已完成：**搜索**（标题 + 备注，顶栏就地过滤）、**通知权限状态**（被拒会明确提示并可重新申请）、
   核心控件补齐无障碍标签
+- 已完成：**崩溃诊断**（「更多 → 崩溃诊断」：上次退出原因 / Java 栈 / 启动阶段，可一键复制；
+  正常启动阶段完全不读这些信息，避免个别机型读取 `ApplicationExitInfo` 时退出）
 - 已完成：**数据契约**（两端无损往返、未知字段原样保留），见 [docs/data-contract.md](docs/data-contract.md)；
   版本 `1.0.1+3`，签名配置由 CI 的 Secrets 提供（没配就用 debug 签名，仍能出包）
 - 已完成：**列表虚拟化**（整页 `CustomScrollView` + `SliverReorderableList`，只建视口内的行；
