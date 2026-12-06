@@ -1,7 +1,9 @@
-# FireTick · 任务清单
+﻿# FireTick · 任务清单
 
-一个暖纸质感界面的 **Windows 桌面任务清单程序**，界面语言参考 Claude 的视觉风格。
-原生 WPF 应用：有自己的窗口、托盘、全局快捷键和本地数据文件，不依赖浏览器，不联网。
+一个暖纸质感的**任务清单**，两个平台：**Windows 桌面**（原生 WPF）与 **Android**（Flutter）。
+两端共用同一份 `data.json` 数据契约，不联网、不依赖浏览器、没有账号。
+
+桌面端有自己的窗口、托盘、全局快捷键；移动端有专注模式、系统通知与自然语言添加。
 
 ![主界面](docs/screenshot-main.png)
 
@@ -182,7 +184,7 @@
 
 圆心用 `ThemeButton.TranslatePoint(...)` 实时取按钮中心，窗口缩放或移动后依然正确。
 
-## 移动端（开发中）
+## 移动端（Android）
 
 `mobile/` 是一个 Flutter 工程，目标是与桌面版共用同一份 `data.json` 格式：
 
@@ -267,41 +269,47 @@ dotnet build -c Debug
 
 ## 体积与发布
 
-| 发布方式 | 体积 | 运行环境 |
-| --- | --- | --- |
-| **框架依赖（当前交付）** | **0.33 MB**（4 个文件） | 需要 .NET 8 桌面运行时 |
-| 自包含单文件（便携版） | 63.3 MB | 无需额外运行时 |
-| 自包含单目录 | 约 145 MB | 无需额外运行时 |
+当前 Release 提供两个平台的包：
+
+| 平台 | 文件 | 体积 | 运行环境 |
+| --- | --- | --- | --- |
+| Windows | `FireTick-win-x64.exe` | 63.3 MB | Windows 10/11，自带 .NET 运行时 |
+| Android | `FireTick-android.apk` | 52.9 MB | Android 8+（minSdk 24） |
+
+桌面端由本机打包，Android 端由 CI 打包：
 
 ```powershell
-# 当前交付：框架依赖，体积最小
-dotnet publish -c Release -r win-x64 --self-contained false `
-  -p:DebugType=none -p:DebugSymbols=false -o ..\dist\FireTick
-
-# 便携版：自包含 + 单文件 + 压缩（.NET 8 SDK 上需要关掉 single-file 分析器）
-dotnet publish -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=8.0.32 `
+# 桌面：自包含 + 单文件 + 压缩（.NET 8 SDK 上需要关掉 single-file 分析器）
+dotnet publish FireTick/FireTick.csproj -c Release -r win-x64 --self-contained true `
+  -p:RuntimeFrameworkVersion=8.0.32 `
   -p:PortableBuild=true -p:PublishSingleFile=true -p:EnableSingleFileAnalyzer=false `
   -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
-  -p:DebugType=none -p:DebugSymbols=false -o ..\dist
+  -p:DebugType=none -p:DebugSymbols=false -o release
 ```
 
 `-p:PortableBuild=true` 会定义 `FIRETICK_PORTABLE` 编译常量，让程序把数据写在自己旁边的 `data\`，
-这样单个 exe 不需要额外的 `portable.flag` 就能保持便携。
+单个 exe 因此不需要额外的 `portable.flag` 就能保持便携。发布时已开启 `Deterministic`、
+关闭调试符号、并用 `PathMap` 把源码绝对路径映射成 `/src`，二进制里不会留下构建机器的路径。
 
-发布时已开启 `Deterministic`、关闭调试符号、并用 `PathMap` 把源码绝对路径映射成 `/src`，
-二进制里不会留下构建机器的路径信息。
+Android 端不提交 `android/` 目录，由 CI 用 `flutter create` 现生成，再执行
+`mobile/tool/android_patch.py` 补权限、图标与签名，最后 `flutter build apk --release`。
 
 ## 已验证
 
-- 添加 / 勾选 / 删除 / 撤销：通过 UI Automation 驱动真实窗口验证，落盘数据正确
-- 空状态、筛选、进度、页脚统计随数据联动
-- 关闭后写入 `data.json`，重启恢复任务与完成状态
-- 窗口记住位置、尺寸与最大化状态，兼容高 DPI
+- 桌面：添加 / 勾选 / 删除 / 撤销经 UI Automation 驱动真实窗口验证，落盘数据正确；空状态、
+  筛选、进度、页脚统计随数据联动；关闭后写入 `data.json`，重启恢复任务与完成状态；
+  窗口记住位置、尺寸与最大化状态，兼容高 DPI
+- 移动：65+ 个单元 / Widget 测试在 CI 里跑（`flutter test`），覆盖重复规则、自然语言解析、
+  换序算法、数据契约、手势命中、减少动画；`flutter analyze` 与 `flutter build apk` 同为门禁
+- 两端数据契约由 `tools/contract-check` 与 `test/data_contract_test.dart` 双向校验
 
 ## 已知限制
 
-- 无边框窗口的圆角依赖 Windows 11 的 DWM，Windows 10 上为直角
-- 未做代码签名，个别杀毒软件首次运行可能提示未知发布者
+- 桌面无边框窗口的圆角依赖 Windows 11 的 DWM，Windows 10 上为直角
+- 两个平台都未做代码签名：Windows SmartScreen / Android 安装器会提示「未知发布者」
+- Android 通知的精确排期依赖系统「精确闹钟」权限，不可用时提醒可能被系统压后几分钟
+- 还没有账号或网络同步，两端交换数据靠手动拷贝 `data.json`
+
 ## 许可
 
 [MIT](LICENSE) © 2026 FireTick contributors
