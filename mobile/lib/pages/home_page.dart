@@ -162,12 +162,8 @@ class _HomePageState extends State<HomePage>
   /// 到期提醒提前多久（0 = 到点才提醒）。
   Duration _remindLead = Duration.zero;
 
-  /// 通知权限当前是否可用；[_notifyWarned] 保证一次会话只提示一次。
+  /// 通知权限当前是否可用。
   bool _notifyGranted = true;
-
-  /// 是否已经走过一次"申请通知权限"：冷启动可能还没 resumed，回前台补一次。
-  bool _permissionAsked = false;
-  bool _notifyWarned = false;
 
   /// 上次完成时顺带生成的下一个重复任务，撤销时要一起撤掉。
   Task? _generated;
@@ -234,7 +230,6 @@ class _HomePageState extends State<HomePage>
     _load();
     // 首帧之后初始化通知（要 Activity 才能弹权限框），也就绪后补一次排期
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _initNotifications());
   }
 
   void _onScroll() {
@@ -248,84 +243,64 @@ class _HomePageState extends State<HomePage>
     _scrollPx.value = next;
   }
 
-  /// 冷启动后延后一点再碰通知通道：清后台重开时，Activity 可能还没 resumed，
-  /// 这时申请权限/初始化在个别机型上会让首帧直接崩掉。
-  Future<void> _initNotifications() async {
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    if (!mounted) {
-      return;
-    }
-    final AppLifecycleState? lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
-      // 等 didChangeAppLifecycleState(resumed) 再走一遍
-      return;
-    }
-    try {
-      await AppNotifications.instance.init();
-      if (!mounted) {
-        return;
-      }
-      // 先等权限框有结果再查，否则 Android 13 上必然误报"没开"
-      _permissionAsked = true;
-      final bool allowed = await AppNotifications.instance.ensurePermission();
-      if (!mounted) {
-        return;
-      }
-      setState(() => _notifyGranted = allowed);
-      // 上一次进程可能留下"进行中"的倒计时通知（计时状态不持久化）
-      await AppNotifications.instance.cancelLiveCountdown();
-      await AppNotifications.instance.syncDue(_tasks, lead: _remindLead);
-      if (!mounted || allowed || _notifyWarned) {
-        return;
-      }
-      // 只提醒一次：权限被拒时以前是彻底静默，用户会以为"提醒坏了"
-      _notifyWarned = true;
-      _toast(
-        '通知权限没开，截止提醒不会响',
-        action: FtToastAction(label: '去开启', onTap: _askNotificationPermission),
-      );
-    } catch (error, stack) {
-      // 通知初始化失败不该影响任务清单本身
-      debugPrint('通知初始化失败：$error\n$stack');
-    }
-  }
-
-  /// 从系统设置回来时补查一次权限：用户可能刚在设置里放开了通知或精确闹钟。
+  /// 从系统设置回来时补查一次权限：用户可能刚在设置里放开了通知。
+  ///
+  /// 启动阶段完全不碰通知插件（不初始化、不申请权限），避免冷启动时和
+  /// Activity 生命周期抢跑；第一次真正用到通知时再懒初始化。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
       return;
     }
-    unawaited(_refreshNotificationsOnResume());
+    unawaited(_refreshNotifyStatus());
   }
 
-  Future<void> _refreshNotificationsOnResume() async {
+  Future<void> _refreshNotifyStatus() async {
     try {
-      // 初始化失败过的话，回到前台再试一次（例如用户刚在设置里开了权限）
-      await AppNotifications.instance.init();
-      bool allowed;
-      if (_permissionAsked) {
-        allowed = await AppNotifications.instance.refreshPermission();
-      } else {
-        // 冷启动时没来得及申请（Activity 还没 resumed）：这次补上
-        _permissionAsked = true;
-        allowed = await AppNotifications.instance.ensurePermission();
+      if (!AppNotifications.instance.ready) {
+        return;
       }
+      final bool allowed = await AppNotifications.instance.refreshPermission();
       if (!mounted) {
         return;
       }
       if (allowed != _notifyGranted) {
         setState(() => _notifyGranted = allowed);
       }
+    } catch (error) {
+      debugPrint('刷新通知状态失败：$error');
+    }
+  }
+
+  /// 用户主动打开通知相关界面时，才初始化插件并刷新状态。
+  Future<void> _ensureNotifyReady() async {
+    try {
+      await AppNotifications.instance.init();
+      final bool allowed = await AppNotifications.instance.refreshPermission();
+      if (!mounted) {
+        return;
+      }
+      if (allowed != _notifyGranted) {
+        setState(() => _notifyGranted = allowed);
+      }
+    } catch (error) {
+      debugPrint('初始化通知失败：$error');
+    }
+  }
+
+  /// 保存之后重排截止提醒（懒初始化：第一次保存时才碰通知插件）。
+  Future<void> _syncNotifications() async {
+    try {
+      await AppNotifications.instance.init();
       await AppNotifications.instance.syncDue(_tasks, lead: _remindLead);
-    } catch (error, stack) {
-      debugPrint('恢复时同步通知失败：$error\n$stack');
+    } catch (error) {
+      debugPrint('同步通知失败：$error');
     }
   }
 
   /// 重新申请通知权限，并把排期补上。
   Future<void> _askNotificationPermission() async {
-    _permissionAsked = true;
+    await AppNotifications.instance.init();
     final bool granted = await AppNotifications.instance.ensurePermission();
     if (!mounted) {
       return;
@@ -365,6 +340,10 @@ class _HomePageState extends State<HomePage>
   /// running 一直是 true，但结束时刻变了，通知得跟着改。
   void _onTimerChanged() {
     final DateTime? endAt = _timer.running ? _timer.endAt : null;
+    if (endAt != null) {
+      // 第一次计时时才初始化通知插件（懒初始化，启动阶段完全不碰）
+      unawaited(AppNotifications.instance.init());
+    }
 
     // 通知栏里的常驻倒计时：开始/继续时挂上，暂停/重置/结束就撤掉。
     // 秒数交给系统 chronometer，只在结束时刻变化时重发。
@@ -475,8 +454,8 @@ class _HomePageState extends State<HomePage>
   Future<void> _persist() async {
     try {
       await _store.save(_tasks);
-      // 定时变了就重排一遍截止提醒（通知不可用时它自己会跳过）
-      AppNotifications.instance.syncDue(_tasks, lead: _remindLead);
+      // 定时变了就重排一遍截止提醒（懒初始化，通知不可用时它自己会跳过）
+      unawaited(_syncNotifications());
     } catch (error) {
       if (!mounted) {
         return;
@@ -1041,6 +1020,11 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _openMore() async {
+    // 打开"更多"才初始化通知插件并刷新权限状态（启动阶段不碰）
+    await _ensureNotifyReady();
+    if (!mounted) {
+      return;
+    }
     final Tint t = _tint;
     final String? action = await showFtSheet<String>(
       context: context,

@@ -414,14 +414,8 @@ def patch_icons(android_dir: pathlib.Path) -> None:
     for name in ('ic_launcher.xml', 'ic_launcher_round.xml'):
         _write_if_different(adaptive_dir / name, ADAPTIVE_ICON_XML.encode('utf-8'))
 
-    # 通知栏小图标：必须是单色剪影（白色对勾），否则 Android 8+ 会显示成白块
-    stat_source = assets / 'stat' / 'ic_stat_firetick.png'
-    if not stat_source.exists():
-        fail(f'缺通知小图标：{stat_source}\n先跑 python mobile/tool/make_icons.py')
-    _write_if_different(res_dir / 'drawable' / 'ic_stat_firetick.png', stat_source.read_bytes())
-
     patch_colors(res_dir)
-    print(f'[android_patch] 图标已写入 {copied} 个尺寸 + 自适应图标 + 通知小图标，背景 {ICON_COLOR}')
+    print(f'[android_patch] 图标已写入 {copied} 个尺寸 + 自适应图标，背景 {ICON_COLOR}')
 
 
 def main() -> None:

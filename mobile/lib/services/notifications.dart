@@ -60,37 +60,21 @@ class AppNotifications {
     return _initFuture ??= _doInit();
   }
 
-  /// 初始化图标资源：优先用单色小图标；万一构建时没注入 drawable（本地直接 flutter run），
-  /// 退回启动器图标。否则 `initialize` 会抛 InvalidIconException，权限申请也一起失效。
-  static const List<String> _initIcons = <String>[
-    '@drawable/ic_stat_firetick',
-    '@mipmap/ic_launcher',
-  ];
-
   Future<void> _doInit() async {
     try {
       tzdata.initializeTimeZones();
-      bool ready = false;
-      for (final String icon in _initIcons) {
-        try {
-          final bool? ok = await _plugin.initialize(
-            InitializationSettings(android: AndroidInitializationSettings(icon)),
-          );
-          if (ok ?? true) {
-            ready = true;
-            break;
-          }
-        } catch (error) {
-          debugPrint('通知初始化失败（$icon）：$error');
-        }
-      }
-      _ready = ready;
+      // 只用启动器图标：它由 manifest 引用，release 构建的资源压缩不会把它删掉；
+      // 之前用 @drawable/ic_stat_firetick，资源被 shrink 后 initialize 直接失败。
+      const InitializationSettings settings = InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      );
+      final bool? ready = await _plugin.initialize(settings);
+      _ready = ready ?? true;
       if (!_ready) {
-        // 允许下一次（例如屏幕亮起/回到前台）再试
+        // 允许下一次（例如用户打开"更多"）再试
         _initFuture = null;
         return;
       }
-      // 权限由首页在就绪后主动申请：这里只初始化，避免"查询"跑到"授权"前面
       unawaited(cancelLiveCountdown());
     } catch (error, stack) {
       debugPrint('通知初始化失败：$error\n$stack');

@@ -1,63 +1,41 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'pages/home_page.dart';
+import 'services/crash_log.dart';
 import 'services/store.dart';
 import 'theme/ft_theme.dart';
 import 'theme/tokens.dart';
 import 'theme/type.dart';
 import 'widgets/launch_reveal.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 先读「启动揭示播过没有」和「主题模式」再起界面：否则第一帧先露出主界面、
-  // 第二帧才盖上橙色，会闪一下。读一个几十字节的文件只花几毫秒。
-  final Store store = Store();
-  bool seen = false;
-  ThemeMode mode = ThemeMode.system;
-  try {
-    final Map<String, dynamic> state = await store.loadState();
-    seen = state['LaunchSeen'] == true;
-    final Object? saved = state['ThemeMode'];
-    if (saved is String) {
-      mode = ThemeMode.values.firstWhere(
-        (ThemeMode value) => value.name == saved,
-        orElse: () => ThemeMode.system,
-      );
-    } else {
-      // 老版本把明暗存在 data.json 的 Theme 里，迁移时沿用一次
-      final String? hint = await store.readThemeHint();
-      if (hint == 'dark') {
-        mode = ThemeMode.dark;
-      } else if (hint == 'light') {
-        mode = ThemeMode.light;
-      }
-    }
-  } catch (_) {
-    seen = true;
-  }
+  // 先把界面立起来，任何插件/文件读取都放到首帧之后：清后台重开时，
+  // 启动阶段碰 path_provider / 通知通道最容易和 Activity 生命周期抢跑。
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    unawaited(CrashLog.record(
+      details.exception,
+      details.stack ?? StackTrace.current,
+    ));
+  };
+  ui.PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    unawaited(CrashLog.record(error, stack));
+    return true;
+  };
 
-  // 通知初始化放在首帧之后（HomePage 里做）：Android 弹权限框需要 Activity，
-  // 早于首帧容易拿不到。
-  runApp(FireTickApp(revealLaunch: !seen, initialMode: mode));
+  runApp(const FireTickApp());
 }
 
 class FireTickApp extends StatefulWidget {
-  const FireTickApp({
-    super.key,
-    this.revealLaunch = false,
-    this.initialMode = ThemeMode.system,
-  });
-
-  /// 是否播启动揭示（只在第一次冷启动为 true）。
-  final bool revealLaunch;
-
-  /// 夜间模式的初始档位：跟系统 / 浅色 / 深色。
-  final ThemeMode initialMode;
+  const FireTickApp({super.key});
 
   @override
   State<FireTickApp> createState() => _FireTickAppState();
@@ -66,15 +44,19 @@ class FireTickApp extends StatefulWidget {
 class _FireTickAppState extends State<FireTickApp>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   final _store = Store();
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
   /// 跟系统 / 浅色 / 深色。
-  late ThemeMode _mode = widget.initialMode;
+  ThemeMode _mode = ThemeMode.system;
 
   /// 系统当前亮度（`_mode == system` 时用它）。
   late Brightness _platform = WidgetsBinding.instance.platformDispatcher.platformBrightness;
 
   /// 启动揭示：第一次冷启动播一次，播完写 state.json。
-  late bool _revealLaunch = widget.revealLaunch;
+  bool _revealLaunch = false;
+
+  /// 状态（主题、是否播揭示）读完之前先盖一层纸色，避免闪一下默认主题。
+  bool _booted = false;
 
   /// 主题切换的旧画面快照（圆形扩散用）。
   ui.Image? _snapshot;
@@ -99,14 +81,53 @@ class _FireTickAppState extends State<FireTickApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_boot());
+  }
+
+  /// 首帧之后再读 state.json、再决定主题和启动揭示。
+  Future<void> _boot() async {
+    bool seen = false;
+    ThemeMode mode = ThemeMode.system;
+    try {
+      final Map<String, dynamic> state = await _store.loadState();
+      seen = state['LaunchSeen'] == true;
+      final Object? saved = state['ThemeMode'];
+      if (saved is String) {
+        mode = ThemeMode.values.firstWhere(
+          (ThemeMode value) => value.name == saved,
+          orElse: () => ThemeMode.system,
+        );
+      } else {
+        // 老版本把明暗存在 data.json 的 Theme 里，迁移时沿用一次
+        final String? hint = await _store.readThemeHint();
+        if (hint == 'dark') {
+          mode = ThemeMode.dark;
+        } else if (hint == 'light') {
+          mode = ThemeMode.light;
+        }
+      }
+    } catch (_) {
+      seen = true;
+    }
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _mode = mode;
+      _revealLaunch = !seen;
+      _booted = true;
+    });
+
     if (_revealLaunch) {
       _store.markLaunchSeen();
       // 系统要求减少动画：不播揭示，直接给内容（也不能留一个跑着的 Ticker）
       final bool reduceMotion = WidgetsBinding
-              .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+          .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
       if (reduceMotion) {
         _launch.value = 1;
-        _revealLaunch = false;
+        setState(() => _revealLaunch = false);
       } else {
         _launch.forward(from: 0).whenComplete(() {
           if (mounted) {
@@ -115,6 +136,47 @@ class _FireTickAppState extends State<FireTickApp>
         });
       }
     }
+
+    unawaited(_showCrashLogIfAny());
+  }
+
+  /// 上一次进程如果留下崩溃记录，启动后弹出来给用户复制。
+  Future<void> _showCrashLogIfAny() async {
+    final String? text = await CrashLog.read();
+    if (text == null || !mounted) {
+      return;
+    }
+    await CrashLog.clear();
+    final BuildContext? dialogContext = _navKey.currentContext;
+    if (dialogContext == null || !mounted) {
+      return;
+    }
+    await showDialog<void>(
+      context: dialogContext,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('上次启动出错了'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 320,
+          child: SingleChildScrollView(
+            child: SelectableText(text, style: const TextStyle(fontSize: 12)),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              Navigator.pop(context);
+            },
+            child: const Text('复制'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -286,10 +348,16 @@ class _FireTickAppState extends State<FireTickApp>
 
   @override
   Widget build(BuildContext context) {
+    if (!_booted) {
+      // 状态还没读完：先盖一层纸色，避免先闪一下默认主题
+      return const ColoredBox(color: Color(0xFFF5F4EF));
+    }
+
     final Tint tint = _isDark ? Tint.dark : Tint.light;
 
     final Widget app = MaterialApp(
       title: 'FireTick',
+      navigatorKey: _navKey,
       debugShowCheckedModeBanner: false,
       theme: _theme(tint),
       // 主题切换用圆形扩散自己过渡，不要 Material 再插值一遍

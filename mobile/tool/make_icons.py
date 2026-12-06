@@ -14,7 +14,6 @@
     ic_launcher_round-{...}.png                   圆形图标（部分启动器用）
     ic_launcher_foreground-{108,162,216,324,432}.png  自适应图标前景（Android 8+）
     ic_launcher-512.png                           商店 / 文档用大图
-    stat/ic_stat_firetick.png                     通知栏小图标（白色剪影）
 """
 from __future__ import annotations
 
@@ -55,11 +54,7 @@ FOREGROUND_SCALE = 1.1
 OUT = pathlib.Path(__file__).resolve().parents[1] / 'assets' / 'icon' / 'android'
 
 
-def _draw_check(
-    draw: ImageDraw.ImageDraw,
-    k: float = 1.0,
-    fill: tuple[int, int, int, int] = CREAM,
-) -> None:
+def _draw_check(draw: ImageDraw.ImageDraw, k: float = 1.0) -> None:
     """画对勾；[k] 是以画布中心为原点的缩放系数。"""
     def scale(point: tuple[int, int]) -> tuple[float, float]:
         x, y = point
@@ -67,10 +62,10 @@ def _draw_check(
 
     points = [scale(p) for p in MARK_POINTS]
     width = MARK_WIDTH * k
-    draw.line(points, fill=fill, width=int(round(width)), joint='curve')
+    draw.line(points, fill=CREAM, width=int(round(width)), joint='curve')
     # 圆头：PIL 的 line 不带 cap，自己补三个圆
     for x, y in points:
-        draw.ellipse([x - width / 2, y - width / 2, x + width / 2, y + width / 2], fill=fill)
+        draw.ellipse([x - width / 2, y - width / 2, x + width / 2, y + width / 2], fill=CREAM)
 
 
 def _square(size: int) -> Image.Image:
@@ -95,17 +90,6 @@ def _foreground(size: int) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
-def _stat(size: int = 96) -> Image.Image:
-    """通知栏小图标：纯白对勾 + 透明底。
-
-    Android 8+ 的状态栏图标会被系统当蒙版染色，必须是不透明的白色剪影；
-    以前直接用启动器图标，通知在状态栏里只剩一个白块。
-    """
-    img = Image.new('RGBA', (S, S), (0, 0, 0, 0))
-    _draw_check(ImageDraw.Draw(img), fill=(255, 255, 255, 255))
-    return img.resize((size, size), Image.LANCZOS)
-
-
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     count = 0
@@ -120,11 +104,6 @@ def main() -> None:
         count += 1
 
     _square(512).save(OUT / 'ic_launcher-512.png')
-    count += 1
-
-    stat_dir = OUT / 'stat'
-    stat_dir.mkdir(parents=True, exist_ok=True)
-    _stat().save(stat_dir / 'ic_stat_firetick.png')
     count += 1
 
     print(f'[make_icons] 写出 {count} 个文件 → {OUT}')

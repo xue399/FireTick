@@ -1,4 +1,4 @@
-﻿# FireTick · 任务清单
+# FireTick · 任务清单
 
 暖纸质感任务清单（Windows/WPF 桌面 + Android/Flutter）：自然语言添加、专注模式、系统通知、逐字刻写，
 不联网、无账号，共用一份本地 `data.json`。
@@ -277,7 +277,7 @@ dotnet build -c Debug
 | Windows | `FireTick-win-x64.exe` | 63.3 MB | Windows 10/11，自带 .NET 运行时 |
 | Android | `FireTick-android.apk` | 52.9 MB | Android 8+（minSdk 24） |
 
-桌面端由本机打包，Android 端由 CI 打包：
+桌面端在本地打包，Android 端由 CI 打包：
 
 ```powershell
 # 桌面：自包含 + 单文件 + 压缩（.NET 8 SDK 上需要关掉 single-file 分析器）
