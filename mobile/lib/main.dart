@@ -45,7 +45,6 @@ class FireTickApp extends StatefulWidget {
 class _FireTickAppState extends State<FireTickApp>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   final _store = Store();
-  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
 
   /// 跟系统 / 浅色 / 深色。
   ThemeMode _mode = ThemeMode.system;
@@ -58,6 +57,9 @@ class _FireTickAppState extends State<FireTickApp>
 
   /// 状态（主题、是否播揭示）读完之前先盖一层纸色，避免闪一下默认主题。
   bool _booted = false;
+
+  /// 上次异常退出的报告：有值时先显示报告页，不建任务列表。
+  String? _crashReport;
 
   /// 主题切换的旧画面快照（圆形扩散用）。
   ui.Image? _snapshot;
@@ -82,7 +84,11 @@ class _FireTickAppState extends State<FireTickApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_boot());
+    // 等第一帧画完再读文件/碰插件：清后台重开时，Activity 还没完全 resumed
+    // 就去调 path_provider 或通知通道，是最容易闪退的时机。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_boot());
+    });
   }
 
   /// 首帧之后再读 state.json、再决定主题和启动揭示。
@@ -117,6 +123,21 @@ class _FireTickAppState extends State<FireTickApp>
       return;
     }
 
+    // 先查"上次异常退出"的证据：有就停在报告页，不先建任务列表。
+    // 否则任务列表一崩，报告页根本没机会出现。
+    final String? report = await _collectCrashReport(lastExitSeen);
+    if (!mounted) {
+      return;
+    }
+    if (report != null) {
+      setState(() {
+        _mode = mode;
+        _booted = true;
+        _crashReport = report;
+      });
+      return;
+    }
+
     setState(() {
       _mode = mode;
       _revealLaunch = !seen;
@@ -139,54 +160,58 @@ class _FireTickAppState extends State<FireTickApp>
         });
       }
     }
-
-    unawaited(_showExitInfoIfAny(lastExitSeen));
-    unawaited(_showCrashLogIfAny());
   }
 
-  /// 上次进程是崩溃/ANR 退出的话，把 ApplicationExitInfo（含 tombstone）弹出来。
-  Future<void> _showExitInfoIfAny(int lastSeen) async {
-    final List<Map<String, dynamic>> reasons = await ExitDiagnostics.exitReasons();
-    if (reasons.isEmpty) {
-      return;
-    }
+  /// 收集上次异常退出的报告；没有就返回 null。
+  Future<String?> _collectCrashReport(int lastSeen) async {
+    final List<String> blocks = <String>[];
 
-    int newest = lastSeen;
-    final List<Map<String, dynamic>> fresh = <Map<String, dynamic>>[];
-    for (final Map<String, dynamic> item in reasons) {
-      final int stamp = (item['timestamp'] as num?)?.toInt() ?? 0;
-      if (stamp > newest) {
-        newest = stamp;
+    try {
+      final List<Map<String, dynamic>> reasons = await ExitDiagnostics.exitReasons();
+      int newest = lastSeen;
+      for (final Map<String, dynamic> item in reasons) {
+        final int stamp = (item['timestamp'] as num?)?.toInt() ?? 0;
+        if (stamp > newest) {
+          newest = stamp;
+        }
+        if (_isCrashExit(item['reason']) && stamp > lastSeen) {
+          blocks.add(_formatExitItem(item));
+        }
       }
-      final Object? reason = item['reason'];
-      // 2 信号终止 / 3 内存不足 / 4 Java 崩溃 / 5 原生崩溃 / 6 ANR /
-      // 7 初始化失败 / 9 资源过度 / 13 被系统冻结：这些都值得看一眼
-      final bool crashy = reason == 2 ||
-          reason == 3 ||
-          reason == 4 ||
-          reason == 5 ||
-          reason == 6 ||
-          reason == 7 ||
-          reason == 9 ||
-          reason == 13;
-      if (crashy && stamp > lastSeen) {
-        fresh.add(item);
-      }
-    }
-
-    if (fresh.isEmpty || !mounted) {
       if (newest > lastSeen) {
         await _rememberExitStamp(newest);
       }
-      return;
-    }
+    } catch (_) {}
 
-    final bool shown = await _showTextDialog('上次退出记录', _formatExitInfo(fresh));
-    // 只有真的弹出来才记下时间戳：否则下次启动还能再试一次
-    if (shown && newest > lastSeen) {
-      await _rememberExitStamp(newest);
-    }
+    try {
+      final String? javaText = await ExitDiagnostics.javaCrash();
+      if (javaText != null) {
+        blocks.add('--- Java 异常 ---\n$javaText');
+      }
+    } catch (_) {}
+
+    try {
+      final String? dartText = await CrashLog.read();
+      if (dartText != null) {
+        blocks.add('--- Dart 异常 ---\n$dartText');
+        await CrashLog.clear();
+      }
+    } catch (_) {}
+
+    return blocks.isEmpty ? null : blocks.join('\n');
   }
+
+  /// 2 信号终止 / 3 内存不足 / 4 Java 崩溃 / 5 原生崩溃 / 6 ANR /
+  /// 7 初始化失败 / 9 资源过度 / 13 被系统冻结。
+  bool _isCrashExit(Object? reason) =>
+      reason == 2 ||
+      reason == 3 ||
+      reason == 4 ||
+      reason == 5 ||
+      reason == 6 ||
+      reason == 7 ||
+      reason == 9 ||
+      reason == 13;
 
   Future<void> _rememberExitStamp(int newest) async {
     try {
@@ -196,75 +221,26 @@ class _FireTickAppState extends State<FireTickApp>
     } catch (_) {}
   }
 
-  String _formatExitInfo(List<Map<String, dynamic>> items) {
+  String _formatExitItem(Map<String, dynamic> item) {
     final StringBuffer buffer = StringBuffer();
-    for (final Map<String, dynamic> item in items) {
-      final int? stamp = (item['timestamp'] as num?)?.toInt();
-      final String when = stamp == null
-          ? '未知时间'
-          : DateTime.fromMillisecondsSinceEpoch(stamp).toString();
-      buffer.writeln('时间：$when');
-      buffer.writeln(
-        '原因：${ExitDiagnostics.reasonName(item['reason'])}（${item['reason']}）',
-      );
-      final String desc = item['description']?.toString() ?? '';
-      if (desc.isNotEmpty) {
-        buffer.writeln('描述：$desc');
-      }
-      final String trace = item['trace']?.toString() ?? '';
-      if (trace.isNotEmpty) {
-        buffer.writeln('--- trace ---');
-        buffer.writeln(trace.length > 12000 ? trace.substring(0, 12000) : trace);
-      }
-      buffer.writeln();
+    final int? stamp = (item['timestamp'] as num?)?.toInt();
+    final String when = stamp == null
+        ? '未知时间'
+        : DateTime.fromMillisecondsSinceEpoch(stamp).toString();
+    buffer.writeln('时间：$when');
+    buffer.writeln(
+      '原因：${ExitDiagnostics.reasonName(item['reason'])}（${item['reason']}）',
+    );
+    final String desc = item['description']?.toString() ?? '';
+    if (desc.isNotEmpty) {
+      buffer.writeln('描述：$desc');
+    }
+    final String trace = item['trace']?.toString() ?? '';
+    if (trace.isNotEmpty) {
+      buffer.writeln('--- trace ---');
+      buffer.writeln(trace.length > 12000 ? trace.substring(0, 12000) : trace);
     }
     return buffer.toString();
-  }
-
-  Future<bool> _showTextDialog(String title, String text) async {
-    final BuildContext? dialogContext = _navKey.currentContext;
-    if (dialogContext == null || !mounted) {
-      return false;
-    }
-    await showDialog<void>(
-      context: dialogContext,
-      builder: (BuildContext context) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: double.maxFinite,
-          height: 320,
-          child: SingleChildScrollView(
-            child: SelectableText(text, style: const TextStyle(fontSize: 12)),
-          ),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: text));
-              Navigator.pop(context);
-            },
-            child: const Text('复制'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
-    return true;
-  }
-
-  /// 上一次进程如果留下崩溃记录，启动后弹出来给用户复制。
-  Future<void> _showCrashLogIfAny() async {
-    final String? text = await CrashLog.read();
-    if (text == null || !mounted) {
-      return;
-    }
-    final bool shown = await _showTextDialog('上次启动出错了', text);
-    if (shown) {
-      await CrashLog.clear();
-    }
   }
 
   @override
@@ -443,9 +419,64 @@ class _FireTickAppState extends State<FireTickApp>
 
     final Tint tint = _isDark ? Tint.dark : Tint.light;
 
+    final String? report = _crashReport;
+    if (report != null) {
+      // 上次异常退出：先停在报告页，不建任务列表——否则列表一崩，这页就看不到了。
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: _theme(tint),
+        home: Scaffold(
+          appBar: AppBar(title: const Text('上次异常退出')),
+          body: SafeArea(
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Text(
+                    '应用检测到上次没有正常退出。把下面的内容复制反馈，能帮助定位原因。',
+                    style: TextStyle(fontSize: 13, color: tint.inkSoft),
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: SelectableText(
+                      report,
+                      style: TextStyle(fontSize: 12, height: 1.4, color: tint.ink),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: report));
+                          },
+                          child: const Text('复制'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => setState(() => _crashReport = null),
+                          child: const Text('仍然进入'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final Widget app = MaterialApp(
       title: 'FireTick',
-      navigatorKey: _navKey,
       debugShowCheckedModeBanner: false,
       theme: _theme(tint),
       // 主题切换用圆形扩散自己过渡，不要 Material 再插值一遍

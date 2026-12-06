@@ -57,23 +57,59 @@ MAIN_ACTIVITY_TEMPLATE = '''package {package}
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 
 class MainActivity : FlutterActivity() {{
+    override fun onCreate(savedInstanceState: Bundle?) {{
+        installJavaCrashLogger()
+        super.onCreate(savedInstanceState)
+    }}
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "{channel}")
             .setMethodCallHandler {{ call, result ->
-                if (call.method == "exitReasons") {{
-                    result.success(readExitReasons())
-                }} else {{
-                    result.notImplemented()
+                when (call.method) {{
+                    "exitReasons" -> result.success(readExitReasons())
+                    "javaCrash" -> result.success(readJavaCrash())
+                    else -> result.notImplemented()
                 }}
             }}
+    }}
+
+    /// Java/插件层的未捕获异常：先写文件，再交回系统默认处理（进程照常结束）。
+    private fun installJavaCrashLogger() {{
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler {{ thread, throwable ->
+            try {{
+                File(filesDir, "java-crash.log").appendText(
+                    "\\n${{System.currentTimeMillis()}}\\n${{throwable.stackTraceToString()}}\\n"
+                )
+            }} catch (_: Exception) {{
+            }}
+            previous?.uncaughtException(thread, throwable)
+        }}
+    }}
+
+    private fun readJavaCrash(): String {{
+        return try {{
+            val file = File(filesDir, "java-crash.log")
+            if (!file.exists()) {{
+                ""
+            }} else {{
+                val text = file.readText()
+                file.delete()
+                text.take(200_000)
+            }}
+        }} catch (error: Exception) {{
+            ""
+        }}
     }}
 
     private fun readExitReasons(): List<Map<String, Any?>> {{
@@ -81,13 +117,19 @@ class MainActivity : FlutterActivity() {{
             return emptyList()
         }}
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val crashReasons = setOf(2, 3, 4, 5, 6, 7, 9, 13)
         return try {{
-            manager.getHistoricalProcessExitReasons(packageName, 0, 8).map {{ info ->
-                val trace = try {{
-                    info.traceInputStream?.use {{ stream ->
-                        BufferedReader(InputStreamReader(stream)).readText().take(200_000)
-                    }} ?: ""
-                }} catch (error: Exception) {{
+            manager.getHistoricalProcessExitReasons(packageName, 0, 6).map {{ info ->
+                // 只给崩溃类记录读 trace：正常退出也读会白等主线程
+                val trace = if (crashReasons.contains(info.reason)) {{
+                    try {{
+                        info.traceInputStream?.use {{ stream ->
+                            BufferedReader(InputStreamReader(stream)).readText().take(120_000)
+                        }} ?: ""
+                    }} catch (error: Exception) {{
+                        ""
+                    }}
+                }} else {{
                     ""
                 }}
                 mapOf(

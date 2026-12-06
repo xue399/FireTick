@@ -26,6 +26,17 @@ class ExitDiagnostics {
     }
   }
 
+  /// Java/插件层最近一次未捕获异常的堆栈（读取后即删除）。
+  static Future<String?> javaCrash() async {
+    try {
+      final dynamic text = await _channel.invokeMethod<dynamic>('javaCrash');
+      if (text is String && text.trim().isNotEmpty) {
+        return text.trim();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// 把 ApplicationExitInfo.reason 翻成人话。
   static String reasonName(Object? reason) {
     switch (reason) {
