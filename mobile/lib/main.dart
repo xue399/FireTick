@@ -33,6 +33,7 @@ void main() {
   };
 
   runApp(const FireTickApp());
+  unawaited(ExitDiagnostics.note('dart-main'));
 }
 
 class FireTickApp extends StatefulWidget {
@@ -93,6 +94,7 @@ class _FireTickAppState extends State<FireTickApp>
 
   /// 首帧之后再读 state.json、再决定主题和启动揭示。
   Future<void> _boot() async {
+    unawaited(ExitDiagnostics.note('boot-start'));
     bool seen = false;
     ThemeMode mode = ThemeMode.system;
     int lastExitSeen = 0;
@@ -143,6 +145,7 @@ class _FireTickAppState extends State<FireTickApp>
       _revealLaunch = !seen;
       _booted = true;
     });
+    unawaited(ExitDiagnostics.note('home-build'));
 
     if (_revealLaunch) {
       _store.markLaunchSeen();
@@ -187,6 +190,13 @@ class _FireTickAppState extends State<FireTickApp>
       final String? javaText = await ExitDiagnostics.javaCrash();
       if (javaText != null) {
         blocks.add('--- Java 异常 ---\n$javaText');
+      }
+    } catch (_) {}
+
+    try {
+      final String? startup = await ExitDiagnostics.startupLog();
+      if (startup != null) {
+        blocks.add('--- 启动阶段 ---\n$startup');
       }
     } catch (_) {}
 

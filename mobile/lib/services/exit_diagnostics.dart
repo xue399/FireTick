@@ -37,6 +37,24 @@ class ExitDiagnostics {
     return null;
   }
 
+  /// 启动阶段记录（Application/Activity/Dart 各阶段），用于判断崩溃停在哪一步。
+  static Future<String?> startupLog() async {
+    try {
+      final dynamic text = await _channel.invokeMethod<dynamic>('startupLog');
+      if (text is String && text.trim().isNotEmpty) {
+        return text.trim();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 记一条启动阶段（Android 侧写文件，不依赖 Dart 的 IO）。
+  static Future<void> note(String stage) async {
+    try {
+      await _channel.invokeMethod<dynamic>('note', <String, dynamic>{'stage': stage});
+    } catch (_) {}
+  }
+
   /// 把 ApplicationExitInfo.reason 翻成人话。
   static String reasonName(Object? reason) {
     switch (reason) {

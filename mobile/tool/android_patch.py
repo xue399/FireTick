@@ -52,6 +52,84 @@ RECEIVERS = """        <receiver android:exported="false" android:name="com.dext
 #: （包括原生崩溃的 tombstone），不依赖 adb 就能在下次启动时弹给用户看。
 DIAGNOSTICS_CHANNEL = 'firetick/diagnostics'
 
+CRASH_LOGGER_TEMPLATE = '''package {package}
+
+import android.content.Context
+import java.io.File
+
+/// 崩溃与启动阶段记录：Application 里先装好，尽量覆盖 Activity 创建之前的异常。
+object CrashLogger {{
+    private const val CRASH_FILE = "java-crash.log"
+    private const val STARTUP_FILE = "startup.log"
+
+    fun install(context: Context) {{
+        val appContext = context.applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler {{ thread, throwable ->
+            try {{
+                val dir = appContext.filesDir
+                File(dir, CRASH_FILE).appendText(
+                    "\\n${{System.currentTimeMillis()}} ${{thread.name}}\\n${{throwable.stackTraceToString()}}\\n"
+                )
+                File(dir, STARTUP_FILE).appendText("crash ${{System.currentTimeMillis()}}\\n")
+            }} catch (_: Throwable) {{
+            }}
+            previous?.uncaughtException(thread, throwable)
+        }}
+    }}
+
+    fun note(context: Context, stage: String) {{
+        try {{
+            File(context.applicationContext.filesDir, STARTUP_FILE)
+                .appendText("$stage ${{System.currentTimeMillis()}}\\n")
+        }} catch (_: Throwable) {{
+        }}
+    }}
+
+    fun readCrash(context: Context): String {{
+        return try {{
+            val file = File(context.filesDir, CRASH_FILE)
+            if (!file.exists()) {{
+                ""
+            }} else {{
+                val text = file.readText()
+                file.delete()
+                text.take(200_000)
+            }}
+        }} catch (_: Throwable) {{
+            ""
+        }}
+    }}
+
+    fun readStartup(context: Context): String {{
+        return try {{
+            val file = File(context.filesDir, STARTUP_FILE)
+            if (!file.exists()) {{
+                ""
+            }} else {{
+                val text = file.readText()
+                if (text.length > 6000) text.substring(text.length - 6000) else text
+            }}
+        }} catch (_: Throwable) {{
+            ""
+        }}
+    }}
+}}
+'''
+
+FIRE_TICK_APP_TEMPLATE = '''package {package}
+
+import android.app.Application
+
+class FireTickApp : Application() {{
+    override fun onCreate() {{
+        CrashLogger.install(this)
+        CrashLogger.note(this, "app-oncreate")
+        super.onCreate()
+    }}
+}}
+'''
+
 MAIN_ACTIVITY_TEMPLATE = '''package {package}
 
 import android.app.ActivityManager
@@ -62,12 +140,11 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.BufferedReader
-import java.io.File
 import java.io.InputStreamReader
 
 class MainActivity : FlutterActivity() {{
     override fun onCreate(savedInstanceState: Bundle?) {{
-        installJavaCrashLogger()
+        CrashLogger.note(this, "activity-oncreate")
         super.onCreate(savedInstanceState)
     }}
 
@@ -77,39 +154,15 @@ class MainActivity : FlutterActivity() {{
             .setMethodCallHandler {{ call, result ->
                 when (call.method) {{
                     "exitReasons" -> result.success(readExitReasons())
-                    "javaCrash" -> result.success(readJavaCrash())
+                    "javaCrash" -> result.success(CrashLogger.readCrash(this))
+                    "startupLog" -> result.success(CrashLogger.readStartup(this))
+                    "note" -> {{
+                        CrashLogger.note(this, call.argument<String>("stage") ?: "?")
+                        result.success(null)
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
-    }}
-
-    /// Java/插件层的未捕获异常：先写文件，再交回系统默认处理（进程照常结束）。
-    private fun installJavaCrashLogger() {{
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler {{ thread, throwable ->
-            try {{
-                File(filesDir, "java-crash.log").appendText(
-                    "\\n${{System.currentTimeMillis()}}\\n${{throwable.stackTraceToString()}}\\n"
-                )
-            }} catch (_: Throwable) {{
-            }}
-            previous?.uncaughtException(thread, throwable)
-        }}
-    }}
-
-    private fun readJavaCrash(): String {{
-        return try {{
-            val file = File(filesDir, "java-crash.log")
-            if (!file.exists()) {{
-                ""
-            }} else {{
-                val text = file.readText()
-                file.delete()
-                text.take(200_000)
-            }}
-        }} catch (error: Throwable) {{
-            ""
-        }}
     }}
 
     /// 只读前 [limit] 个字符：ANR/原生崩溃的 trace 可能很大，整份读会拖主线程。
@@ -450,6 +503,22 @@ def patch_manifest(android_dir: pathlib.Path) -> None:
             1,
         )
 
+    # 3.1) 自定义 Application：崩溃处理器要在 Activity 之前装好
+    app_match = re.search(r'<application\b[^>]*>', text)
+    if app_match is not None:
+        block = app_match.group(0)
+        if 'android:name=' in block:
+            new_block = re.sub(
+                r'android:name="[^"]*"', 'android:name=".FireTickApp"', block, count=1
+            )
+        else:
+            new_block = block.replace(
+                '<application', '<application\n        android:name=".FireTickApp"', 1
+            )
+        if new_block != block:
+            text = text[: app_match.start()] + new_block + text[app_match.end() :]
+            print('[android_patch] AndroidManifest 已设置 Application 为 FireTickApp')
+
     # 4) 排期广播接收器：缺了它，zonedSchedule 排的闹钟根本不会送达
     if 'ScheduledNotificationReceiver' not in text:
         closing = text.rfind('</application>')
@@ -538,24 +607,36 @@ def patch_icons(android_dir: pathlib.Path) -> None:
 
 
 def patch_diagnostics(android_dir: pathlib.Path) -> None:
-    """把 MainActivity 换成带退出诊断通道的版本（Android 11+ 的 ApplicationExitInfo）。"""
+    """注入崩溃记录（Application 级）与退出诊断通道（Android 11+ ApplicationExitInfo）。"""
     candidates = list(android_dir.glob('app/src/main/kotlin/**/MainActivity.kt'))
     if not candidates:
-        print('[android_patch] 没找到 MainActivity.kt，跳过退出诊断注入')
+        print('[android_patch] 没找到 MainActivity.kt，跳过崩溃诊断注入')
         return
 
     path = candidates[0]
     text = path.read_text(encoding='utf-8-sig')
     match = re.search(r'^package\s+([\w.]+)', text, re.MULTILINE)
     if not match:
-        print('[android_patch] MainActivity 里没有 package 声明，跳过退出诊断注入')
+        print('[android_patch] MainActivity 里没有 package 声明，跳过崩溃诊断注入')
         return
 
     package = match.group(1)
+    base = path.parent
+
+    # 崩溃处理器放在 Application 里：能覆盖 Activity 创建之前的 Java 异常
+    _write_if_different(
+        base / 'CrashLogger.kt',
+        CRASH_LOGGER_TEMPLATE.format(package=package).encode('utf-8'),
+    )
+    _write_if_different(
+        base / 'FireTickApp.kt',
+        FIRE_TICK_APP_TEMPLATE.format(package=package).encode('utf-8'),
+    )
+
     content = MAIN_ACTIVITY_TEMPLATE.format(package=package, channel=DIAGNOSTICS_CHANNEL)
     if text != content:
         path.write_text(content, encoding='utf-8')
-        print(f'[android_patch] 已注入退出诊断通道（{package}）')
+        print(f'[android_patch] 已注入崩溃诊断（{package}）')
 
 
 def main() -> None:
