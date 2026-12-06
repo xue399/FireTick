@@ -91,7 +91,7 @@ class MainActivity : FlutterActivity() {{
                 File(filesDir, "java-crash.log").appendText(
                     "\\n${{System.currentTimeMillis()}}\\n${{throwable.stackTraceToString()}}\\n"
                 )
-            }} catch (_: Exception) {{
+            }} catch (_: Throwable) {{
             }}
             previous?.uncaughtException(thread, throwable)
         }}
@@ -107,7 +107,26 @@ class MainActivity : FlutterActivity() {{
                 file.delete()
                 text.take(200_000)
             }}
-        }} catch (error: Exception) {{
+        }} catch (error: Throwable) {{
+            ""
+        }}
+    }}
+
+    /// 只读前 [limit] 个字符：ANR/原生崩溃的 trace 可能很大，整份读会拖主线程。
+    private fun readLimited(stream: java.io.InputStream, limit: Int): String {{
+        return try {{
+            val reader = BufferedReader(InputStreamReader(stream))
+            val buffer = CharArray(8192)
+            val builder = StringBuilder()
+            while (builder.length < limit) {{
+                val read = reader.read(buffer)
+                if (read <= 0) {{
+                    break
+                }}
+                builder.append(buffer, 0, minOf(read, limit - builder.length))
+            }}
+            builder.toString()
+        }} catch (error: Throwable) {{
             ""
         }}
     }}
@@ -116,17 +135,17 @@ class MainActivity : FlutterActivity() {{
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {{
             return emptyList()
         }}
-        val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val crashReasons = setOf(2, 3, 4, 5, 6, 7, 9, 13)
         return try {{
+            val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val crashReasons = setOf(2, 3, 4, 5, 6, 7, 9, 13)
             manager.getHistoricalProcessExitReasons(packageName, 0, 6).map {{ info ->
                 // 只给崩溃类记录读 trace：正常退出也读会白等主线程
                 val trace = if (crashReasons.contains(info.reason)) {{
                     try {{
                         info.traceInputStream?.use {{ stream ->
-                            BufferedReader(InputStreamReader(stream)).readText().take(120_000)
+                            readLimited(stream, 120_000)
                         }} ?: ""
-                    }} catch (error: Exception) {{
+                    }} catch (error: Throwable) {{
                         ""
                     }}
                 }} else {{
@@ -140,7 +159,8 @@ class MainActivity : FlutterActivity() {{
                     "trace" to trace
                 )
             }}
-        }} catch (error: Exception) {{
+        }} catch (error: Throwable) {{
+            // 任何 Throwable 都不能让诊断本身把 App 带崩
             emptyList()
         }}
     }}

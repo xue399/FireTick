@@ -53,8 +53,10 @@ class AppNotifications {
   /// 截止提醒最多排这么多条（按到期时间最近优先，不是按清单顺序）。
   static const int _dueMax = 120;
 
-  /// 精确闹钟被系统拒绝过一次后就不再尝试，直接用不精确排期。
-  bool _exactDenied = false;
+  /// 默认不用精确闹钟：Android 12+ 未授权时 `setExactAndAllowWhileIdle` 会抛
+  /// `SecurityException`，个别机型会直接在平台线程崩掉。用户在「精确提醒」里
+  /// 明确授权后才把它设为 false，改走精确排期。
+  bool _exactDenied = true;
 
   Future<void> init() {
     return _initFuture ??= _doInit();
